@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { formatCurrency, paiseToRupees } from "@/lib/utils";
-import { recordExpense, approveExpense, recordOtherIncome } from "@/actions/finance";
+import { recordExpense, approveExpense, rejectExpense, recordOtherIncome } from "@/actions/finance";
 import {
   TrendingUp,
   TrendingDown,
@@ -20,6 +20,12 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   Check,
+  AlertTriangle,
+  ShieldCheck,
+  ShieldAlert,
+  UserCheck,
+  UserX,
+  AlertCircle,
 } from "lucide-react";
 
 interface FinanceClientProps {
@@ -29,6 +35,7 @@ interface FinanceClientProps {
   expenseCategories: any[];
   incomeCategories: any[];
   userRole: string;
+  currentUserId?: string;
 }
 
 export default function FinanceClient({
@@ -38,16 +45,21 @@ export default function FinanceClient({
   expenseCategories,
   incomeCategories,
   userRole,
+  currentUserId,
 }: FinanceClientProps) {
   const [activeTab, setActiveTab] = useState<"overview" | "expenses" | "incomes" | "funds">("overview");
   const [selectedFund, setSelectedFund] = useState<string>("ALL");
   const [selectedExpenseCategory, setSelectedExpenseCategory] = useState<string>("ALL");
+  const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
 
   // Modals
   const [showExpenseModal, setShowExpenseModal] = useState(false);
   const [showIncomeModal, setShowIncomeModal] = useState(false);
   const [showVoucherModal, setShowVoucherModal] = useState<any | null>(null);
+  const [showRejectModal, setShowRejectModal] = useState<any | null>(null);
+  const [rejectionReason, setRejectionReason] = useState("");
+  const [isEmergencyExpense, setIsEmergencyExpense] = useState(false);
 
   // Form states
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -56,7 +68,7 @@ export default function FinanceClient({
   const isAdmin = userRole === "SUPER_ADMIN" || userRole === "COMMITTEE_MEMBER";
   const isSuperAdmin = userRole === "SUPER_ADMIN";
 
-  // Calculations
+  // Calculations: ONLY APPROVED/PAID expenses count towards official society financial figures
   const totalIncomePaise = incomes.reduce((acc, i) => acc + i.amount, 0);
   const totalExpensePaise = expenses
     .filter((e) => e.status === "APPROVED" || e.status === "PAID")
@@ -65,18 +77,21 @@ export default function FinanceClient({
 
   const totalFundBalancePaise = funds.reduce((acc, f) => acc + f.balance, 0);
 
-  // Pending approval expenses
+  // Pending approval expenses & Rejected expenses (segregated)
   const pendingExpenses = expenses.filter((e) => e.status === "PENDING_APPROVAL");
+  const rejectedExpenses = expenses.filter((e) => e.status === "REJECTED");
 
   // Filtered expenses
   const filteredExpenses = expenses.filter((e) => {
     const matchesFund = selectedFund === "ALL" || e.fundId === selectedFund;
     const matchesCategory = selectedExpenseCategory === "ALL" || e.categoryId === selectedExpenseCategory;
+    const matchesStatus = statusFilter === "ALL" || e.status === statusFilter;
     const matchesSearch =
       e.transactionId.toLowerCase().includes(searchQuery.toLowerCase()) ||
       e.description.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (e.vendorName && e.vendorName.toLowerCase().includes(searchQuery.toLowerCase()));
-    return matchesFund && matchesCategory && matchesSearch;
+      (e.vendorName && e.vendorName.toLowerCase().includes(searchQuery.toLowerCase())) ||
+      (e.creator?.name && e.creator.name.toLowerCase().includes(searchQuery.toLowerCase()));
+    return matchesFund && matchesCategory && matchesStatus && matchesSearch;
   });
 
   // Filtered income
@@ -104,6 +119,7 @@ export default function FinanceClient({
       setTimeout(() => {
         setShowExpenseModal(false);
         setFormMessage(null);
+        setIsEmergencyExpense(false);
       }, 1500);
     }
   }
@@ -128,11 +144,37 @@ export default function FinanceClient({
     }
   }
 
-  // Handle Approve
+  // Handle Approve (Two-Person check: creator cannot approve)
   async function handleApprove(expenseId: string) {
     const res = await approveExpense(expenseId);
     if (res.error) {
       alert(res.error);
+    } else {
+      alert(res.message);
+    }
+  }
+
+  // Handle Reject Voucher with documented justification
+  async function handleRejectSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!showRejectModal || !rejectionReason.trim()) {
+      alert("A specific documented reason is mandatory to reject an expense voucher.");
+      return;
+    }
+    setIsSubmitting(true);
+    const formData = new FormData();
+    formData.append("expenseId", showRejectModal.id);
+    formData.append("rejectionReason", rejectionReason.trim());
+
+    const res = await rejectExpense(formData);
+    setIsSubmitting(false);
+
+    if (res.error) {
+      alert(res.error);
+    } else {
+      alert(res.message);
+      setShowRejectModal(null);
+      setRejectionReason("");
     }
   }
 
@@ -312,30 +354,75 @@ export default function FinanceClient({
 
             <div className="space-y-3">
               {pendingExpenses.length > 0 ? (
-                pendingExpenses.map((exp) => (
-                  <div key={exp.id} className="p-4 border border-amber-200 bg-amber-50/50 rounded-xl space-y-2">
-                    <div className="flex justify-between items-start">
-                      <div>
-                        <span className="font-mono text-xs font-semibold text-surface-600">{exp.transactionId}</span>
-                        <p className="font-bold text-surface-900 text-sm mt-0.5">{exp.description}</p>
-                        <p className="text-xs text-surface-500">Vendor: {exp.vendorName || "Not specified"}</p>
+                pendingExpenses.map((exp) => {
+                  const isCreator = currentUserId && exp.createdBy === currentUserId;
+                  return (
+                    <div key={exp.id} className="p-4 border border-amber-200 bg-amber-50/50 rounded-xl space-y-2">
+                      <div className="flex justify-between items-start">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs font-semibold text-surface-600">{exp.transactionId}</span>
+                            {exp.isEmergency && (
+                              <span className="badge badge-danger text-[10px] font-bold">EMERGENCY</span>
+                            )}
+                          </div>
+                          <p className="font-bold text-surface-900 text-sm mt-0.5">{exp.description}</p>
+                          <p className="text-xs text-surface-500">
+                            Vendor: {exp.vendorName || "Not specified"} &middot; Submitter: <span className="font-semibold text-surface-700">{exp.creator?.name || "Committee Member"}</span>
+                          </p>
+                        </div>
+                        <span className="text-base font-extrabold text-red-600">{formatCurrency(exp.amount)}</span>
                       </div>
-                      <span className="text-base font-extrabold text-red-600">{formatCurrency(exp.amount)}</span>
-                    </div>
 
-                    <div className="flex items-center justify-between pt-2 border-t border-amber-200/60">
-                      <span className="text-[11px] text-amber-800 font-medium">Exceeds ₹5,000 threshold &middot; Sign-off required</span>
-                      {isAdmin && (
-                        <button
-                          onClick={() => handleApprove(exp.id)}
-                          className="btn btn-primary py-1 px-3 text-xs"
-                        >
-                          <Check className="w-3.5 h-3.5 mr-1" /> Approve Voucher
-                        </button>
-                      )}
+                      <div className="flex items-center justify-between pt-2 border-t border-amber-200/60">
+                        {isCreator ? (
+                          <div className="flex items-center gap-1.5 text-[11px] text-amber-800 font-medium">
+                            <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                            <span>Submitted by you &middot; Waiting for 2nd Committee Member sign-off</span>
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-amber-800 font-medium">
+                            Two-Person Sign-off required &middot; Ready for review
+                          </span>
+                        )}
+
+                        {isAdmin && (
+                          <div className="flex items-center gap-2">
+                            {isCreator ? (
+                              <button
+                                disabled
+                                title="Two-Person Rule: The creator cannot approve their own expense voucher."
+                                className="btn btn-ghost py-1 px-3 text-xs opacity-50 cursor-not-allowed border border-surface-300"
+                              >
+                                Self-Approval Blocked
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setShowRejectModal(exp);
+                                    setRejectionReason("");
+                                  }}
+                                  className="btn btn-outline py-1 px-2.5 text-xs text-red-600 hover:bg-red-50"
+                                >
+                                  <X className="w-3.5 h-3.5 mr-1" /> Reject
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleApprove(exp.id)}
+                                  className="btn btn-primary py-1 px-3 text-xs"
+                                >
+                                  <Check className="w-3.5 h-3.5 mr-1" /> Approve Voucher
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))
+                  );
+                })
               ) : (
                 <div className="text-center py-12 text-surface-400">
                   <CheckCircle2 className="w-8 h-8 mx-auto mb-2 text-accent-500 opacity-60" />
@@ -352,7 +439,7 @@ export default function FinanceClient({
       {activeTab === "expenses" && (
         <div className="space-y-4">
           <div className="card p-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
                 <label className="text-xs font-medium text-surface-600 mb-1 block">Filter by Fund</label>
                 <select
@@ -382,12 +469,26 @@ export default function FinanceClient({
               </div>
 
               <div>
+                <label className="text-xs font-medium text-surface-600 mb-1 block">Approval Status</label>
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  className="input py-1.5 text-sm"
+                >
+                  <option value="ALL">All Statuses ({expenses.length})</option>
+                  <option value="APPROVED">Approved ({expenses.filter(e => e.status === "APPROVED").length})</option>
+                  <option value="PENDING_APPROVAL">Pending Dual Review ({pendingExpenses.length})</option>
+                  <option value="REJECTED">Rejected ({rejectedExpenses.length})</option>
+                </select>
+              </div>
+
+              <div>
                 <label className="text-xs font-medium text-surface-600 mb-1 block">Search Voucher / Vendor</label>
                 <div className="relative">
                   <Search className="w-4 h-4 text-surface-400 absolute left-3 top-2.5" />
                   <input
                     type="text"
-                    placeholder="Search VOU, vendor, description..."
+                    placeholder="Search VOU, vendor, submitter..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     className="input pl-9 py-1.5 text-sm"
@@ -408,57 +509,106 @@ export default function FinanceClient({
                     <th>Description &amp; Vendor</th>
                     <th>Fund Source</th>
                     <th>Amount</th>
-                    <th>Status</th>
+                    <th>Two-Person Approval Status</th>
                     <th>Action</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredExpenses.length > 0 ? (
-                    filteredExpenses.map((exp) => (
-                      <tr key={exp.id}>
-                        <td className="font-mono font-bold text-primary-700 text-xs">{exp.transactionId}</td>
-                        <td>{new Date(exp.transactionDate).toLocaleDateString("en-IN")}</td>
-                        <td>
-                          <span className="badge text-xs">{exp.category?.name}</span>
-                        </td>
-                        <td>
-                          <div>
-                            <span className="font-semibold text-surface-900 block text-sm">{exp.description}</span>
-                            {exp.vendorName && (
-                              <span className="text-xs text-surface-400">Vendor: {exp.vendorName}</span>
+                    filteredExpenses.map((exp) => {
+                      const isCreator = currentUserId && exp.createdBy === currentUserId;
+                      return (
+                        <tr key={exp.id}>
+                          <td className="font-mono font-bold text-primary-700 text-xs">
+                            {exp.transactionId}
+                            {exp.isEmergency && (
+                              <span className="block text-[10px] text-red-600 font-extrabold uppercase mt-0.5">
+                                EMERGENCY
+                              </span>
                             )}
-                          </div>
-                        </td>
-                        <td className="text-xs font-medium">{exp.fund?.name}</td>
-                        <td className="font-bold text-red-600">{formatCurrency(exp.amount)}</td>
-                        <td>
-                          <span
-                            className={`badge ${
-                              exp.status === "APPROVED"
-                                ? "badge-success"
-                                : exp.status === "PENDING_APPROVAL"
-                                ? "badge-warning"
-                                : "badge-neutral"
-                            }`}
-                          >
-                            {exp.status}
-                          </span>
-                        </td>
-                        <td>
-                          <button
-                            onClick={() => setShowVoucherModal(exp)}
-                            className="text-xs font-medium text-primary-600 hover:text-primary-800 flex items-center gap-1"
-                          >
-                            <Printer className="w-3.5 h-3.5" /> View Voucher
-                          </button>
-                        </td>
-                      </tr>
-                    ))
+                          </td>
+                          <td>{new Date(exp.transactionDate).toLocaleDateString("en-IN")}</td>
+                          <td>
+                            <span className="badge text-xs">{exp.category?.name}</span>
+                          </td>
+                          <td>
+                            <div>
+                              <span className="font-semibold text-surface-900 block text-sm">{exp.description}</span>
+                              {exp.vendorName && (
+                                <span className="text-xs text-surface-400">Vendor: {exp.vendorName}</span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="text-xs font-medium">{exp.fund?.name}</td>
+                          <td className="font-bold text-red-600">{formatCurrency(exp.amount)}</td>
+                          <td>
+                            <div className="space-y-1">
+                              <span
+                                className={`badge text-xs ${
+                                  exp.status === "APPROVED"
+                                    ? "badge-success"
+                                    : exp.status === "PENDING_APPROVAL"
+                                    ? "badge-warning"
+                                    : "badge-danger"
+                                }`}
+                              >
+                                {exp.status}
+                              </span>
+                              <div className="text-[10px] text-surface-500">
+                                <p>Submitted by: <span className="font-medium text-surface-700">{exp.creator?.name || "Committee"}</span></p>
+                                {exp.approver && (
+                                  <p className="text-accent-700">Approved by: <span className="font-medium">{exp.approver.name}</span></p>
+                                )}
+                                {exp.status === "PENDING_APPROVAL" && (
+                                  <p className="text-amber-700 italic">Awaiting 2nd committee review</p>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                          <td>
+                            <div className="flex flex-col gap-1">
+                              {exp.status === "PENDING_APPROVAL" && isAdmin && !isCreator && (
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    onClick={() => handleApprove(exp.id)}
+                                    className="btn btn-primary py-0.5 px-2 text-[11px]"
+                                    title="Approve Voucher"
+                                  >
+                                    <Check className="w-3 h-3 mr-0.5" /> Approve
+                                  </button>
+                                  <button
+                                    onClick={() => {
+                                      setShowRejectModal(exp);
+                                      setRejectionReason("");
+                                    }}
+                                    className="btn btn-outline py-0.5 px-2 text-[11px] text-red-600 hover:bg-red-50"
+                                    title="Reject Voucher"
+                                  >
+                                    <X className="w-3 h-3 mr-0.5" /> Reject
+                                  </button>
+                                </div>
+                              )}
+                              {exp.status === "PENDING_APPROVAL" && isCreator && (
+                                <span className="text-[10px] text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded font-medium text-center">
+                                  Your Voucher
+                                </span>
+                              )}
+                              <button
+                                onClick={() => setShowVoucherModal(exp)}
+                                className="text-xs font-medium text-primary-600 hover:text-primary-800 flex items-center gap-1 mt-0.5"
+                              >
+                                <Printer className="w-3.5 h-3.5" /> View Voucher
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
                   ) : (
                     <tr>
                       <td colSpan={8} className="text-center py-12 text-surface-400">
                         <FileText className="w-8 h-8 mx-auto mb-2 opacity-50" />
-                        <p className="font-medium">No expense records found.</p>
+                        <p className="font-medium">No expense records found matching criteria.</p>
                       </td>
                     </tr>
                   )}
@@ -662,6 +812,42 @@ export default function FinanceClient({
                 />
               </div>
 
+              {/* Two-Person Approval Policy & Emergency Workflow */}
+              <div className="p-3 bg-amber-50 rounded-lg border border-amber-200 space-y-2">
+                <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-amber-900">
+                  <input
+                    type="checkbox"
+                    name="isEmergency"
+                    value="true"
+                    checked={isEmergencyExpense}
+                    onChange={(e) => setIsEmergencyExpense(e.target.checked)}
+                    className="rounded text-red-600 focus:ring-red-500 w-4 h-4"
+                  />
+                  <span>Emergency Expense Workflow (Urgent / Immediate Disbursement)</span>
+                </label>
+                {isEmergencyExpense ? (
+                  <div className="pt-2 border-t border-amber-200">
+                    <label className="text-[11px] font-bold text-red-700 block mb-1">
+                      Documented Emergency Justification <span className="text-red-500">*</span>
+                    </label>
+                    <textarea
+                      name="emergencyReason"
+                      required={isEmergencyExpense}
+                      placeholder="e.g. Critical main water pipeline breach causing basement flooding; emergency plumber engaged."
+                      rows={2}
+                      className="input w-full text-xs"
+                    />
+                    <p className="text-[10px] text-amber-800 mt-1">
+                      Emergency expenses debit the fund immediately and are recorded with high-priority audit trail for subsequent committee ratification.
+                    </p>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-amber-800">
+                    Two-Person Approval Policy: Standard expense vouchers require review and sign-off by a second committee member before society funds are deducted.
+                  </p>
+                )}
+              </div>
+
               {formMessage && (
                 <div
                   className={`p-3 rounded-lg text-xs font-medium ${
@@ -677,7 +863,7 @@ export default function FinanceClient({
                   Cancel
                 </button>
                 <button type="submit" disabled={isSubmitting} className="btn btn-primary text-xs">
-                  {isSubmitting ? "Submitting..." : "Generate Payment Voucher"}
+                  {isSubmitting ? "Submitting..." : isEmergencyExpense ? "Record Emergency Outflow" : "Submit for Dual Approval"}
                 </button>
               </div>
             </form>
@@ -840,18 +1026,24 @@ export default function FinanceClient({
               </div>
             </div>
 
-            <div className="pt-6 border-t border-dashed border-surface-300 grid grid-cols-3 gap-2 text-center">
+            <div className="pt-6 border-t border-dashed border-surface-300 grid grid-cols-3 gap-2 text-center text-xs">
               <div>
-                <div className="h-10 border-b border-surface-400 mb-1" />
-                <span className="text-[10px] font-semibold text-surface-600">Prepared By</span>
+                <div className="h-8 flex items-end justify-center font-semibold text-surface-800 border-b border-surface-400 mb-1">
+                  {showVoucherModal.creator?.name || "Creator"}
+                </div>
+                <span className="text-[10px] font-semibold text-surface-600">Submitted By (1st Signer)</span>
               </div>
               <div>
-                <div className="h-10 border-b border-surface-400 mb-1" />
-                <span className="text-[10px] font-semibold text-surface-600">Hon. Secretary</span>
+                <div className="h-8 flex items-end justify-center font-semibold text-surface-800 border-b border-surface-400 mb-1">
+                  {showVoucherModal.approver?.name || (showVoucherModal.status === "APPROVED" ? "Second Member" : "Pending Sign-off")}
+                </div>
+                <span className="text-[10px] font-semibold text-surface-600">Approved By (2nd Signer)</span>
               </div>
               <div>
-                <div className="h-10 border-b border-surface-400 mb-1" />
-                <span className="text-[10px] font-semibold text-surface-600">Hon. Treasurer</span>
+                <div className="h-8 flex items-end justify-center font-bold text-primary-700 border-b border-surface-400 mb-1">
+                  {showVoucherModal.status}
+                </div>
+                <span className="text-[10px] font-semibold text-surface-600">Audit Status</span>
               </div>
             </div>
 
@@ -869,6 +1061,66 @@ export default function FinanceClient({
                 Close
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: REJECT EXPENSE VOUCHER */}
+      {showRejectModal && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+          <div className="card max-w-md w-full p-6 animate-scaleIn bg-white dark:bg-[#111827]">
+            <div className="flex items-center justify-between pb-4 border-b border-surface-100 dark:border-surface-800">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 text-red-600" />
+                <h3 className="font-bold text-surface-900 dark:text-white text-base">Reject Expense Voucher</h3>
+              </div>
+              <button onClick={() => setShowRejectModal(null)} className="text-surface-400 hover:text-surface-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleRejectSubmit} className="space-y-4 pt-4">
+              <div className="p-3 bg-red-50 dark:bg-red-950/40 rounded-lg text-xs text-red-800 dark:text-red-300 space-y-1">
+                <p><strong>Voucher:</strong> {showRejectModal.transactionId}</p>
+                <p><strong>Amount:</strong> {formatCurrency(showRejectModal.amount)}</p>
+                <p><strong>Submitter:</strong> {showRejectModal.creator?.name || "Committee Member"}</p>
+                <p><strong>Vendor / Purpose:</strong> {showRejectModal.vendorName || showRejectModal.description}</p>
+                <p className="text-[11px] text-red-700/80 dark:text-red-400/80 mt-1">
+                  Rejecting this voucher will permanently mark it as REJECTED and record your written reason in the committee audit trail. Funds will not be disbursed.
+                </p>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-surface-700 dark:text-surface-300 block mb-1">
+                  Mandatory Rejection Reason / Justification <span className="text-red-500">*</span>
+                </label>
+                <textarea
+                  value={rejectionReason}
+                  onChange={(e) => setRejectionReason(e.target.value)}
+                  placeholder="e.g. Rate card exceeds approved vendor rate; supporting quotation not attached; duplicate submission."
+                  required
+                  rows={3}
+                  className="input w-full text-xs"
+                />
+              </div>
+
+              <div className="flex justify-end gap-3 pt-3 border-t border-surface-100 dark:border-surface-800">
+                <button
+                  type="button"
+                  onClick={() => setShowRejectModal(null)}
+                  className="btn btn-ghost text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting || !rejectionReason.trim()}
+                  className="btn btn-danger text-xs"
+                >
+                  {isSubmitting ? "Rejecting..." : "Confirm Voucher Rejection"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

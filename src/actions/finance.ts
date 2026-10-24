@@ -7,7 +7,9 @@ import { rupeesToPaise } from "@/lib/utils";
 import type { PaymentMethod, ExpenseStatus } from "@prisma/client";
 
 /**
- * Record a society expense voucher
+ * Record a society expense voucher.
+ * Two-Person Approval Rule: Standard expenses require approval by a second committee member.
+ * Emergency workflow is clearly labeled and audited.
  */
 export async function recordExpense(formData: FormData) {
   const session = await auth();
@@ -24,9 +26,15 @@ export async function recordExpense(formData: FormData) {
   const paymentRef = (formData.get("paymentRef") as string) || null;
   const transactionDateStr = formData.get("transactionDate") as string;
   const notes = (formData.get("notes") as string) || null;
+  const isEmergency = formData.get("isEmergency") === "true";
+  const emergencyReason = (formData.get("emergencyReason") as string)?.trim() || null;
 
   if (!categoryId || !fundId || isNaN(amountRupees) || amountRupees <= 0 || !description) {
     return { error: "Please provide valid category, fund, amount, and description." };
+  }
+
+  if (isEmergency && !emergencyReason) {
+    return { error: "Emergency expenses strictly require a documented written justification." };
   }
 
   const amountPaise = rupeesToPaise(amountRupees);
@@ -45,12 +53,18 @@ export async function recordExpense(formData: FormData) {
     });
     const transactionId = `VOU-${yearMonth}-${String(countThisMonth + 1).padStart(4, "0")}`;
 
-    // Dual approval policy: Expenses > ₹5,000 need approval unless created by Super Admin
-    const approvalThresholdPaise = 500000; // ₹5,000
-    const initialStatus: ExpenseStatus =
-      amountPaise > approvalThresholdPaise && session.user.role !== "SUPER_ADMIN"
-        ? "PENDING_APPROVAL"
-        : "APPROVED";
+    // Two-Person Approval Policy:
+    // If emergency: recorded as emergency expense with immediate fund deduction, flagged for subsequent committee review
+    // If standard: created as PENDING_APPROVAL. Fund is NOT deducted until second committee member approves.
+    let initialStatus: ExpenseStatus = "PENDING_APPROVAL";
+    let approvedById: string | null = null;
+    let approvedAtDate: Date | null = null;
+
+    if (isEmergency) {
+      initialStatus = "APPROVED";
+      approvedById = session.user.id;
+      approvedAtDate = new Date();
+    }
 
     const expense = await prisma.expense.create({
       data: {
@@ -64,10 +78,12 @@ export async function recordExpense(formData: FormData) {
         paymentMethod,
         paymentRef,
         status: initialStatus,
+        isEmergency,
+        emergencyReason,
         notes,
         createdBy: session.user.id,
-        approvedBy: initialStatus === "APPROVED" ? session.user.id : null,
-        approvedAt: initialStatus === "APPROVED" ? new Date() : null,
+        approvedBy: approvedById,
+        approvedAt: approvedAtDate,
       },
       include: {
         category: true,
@@ -75,7 +91,7 @@ export async function recordExpense(formData: FormData) {
       },
     });
 
-    // Deduct from Fund balance if approved
+    // Deduct from Fund balance ONLY IF approved (or emergency)
     if (initialStatus === "APPROVED") {
       await prisma.fund.update({
         where: { id: fundId },
@@ -89,7 +105,7 @@ export async function recordExpense(formData: FormData) {
     await prisma.auditLog.create({
       data: {
         actorId: session.user.id,
-        action: "CREATE",
+        action: isEmergency ? "EMERGENCY_EXPENSE" : "CREATE",
         entityType: "Expense",
         entityId: expense.id,
         newValue: JSON.stringify({
@@ -97,7 +113,10 @@ export async function recordExpense(formData: FormData) {
           amountPaise,
           vendorName,
           status: initialStatus,
+          isEmergency,
+          emergencyReason,
         }),
+        reason: isEmergency ? `Emergency expense recorded: ${emergencyReason}` : "Standard expense submitted for two-person review",
       },
     });
 
@@ -106,7 +125,9 @@ export async function recordExpense(formData: FormData) {
 
     return {
       success: true,
-      message: `Expense voucher ${transactionId} recorded successfully (${initialStatus === "PENDING_APPROVAL" ? "Pending Approval" : "Approved"}).`,
+      message: isEmergency
+        ? `Emergency expense ${transactionId} recorded and applied. Documented in committee audit trail.`
+        : `Expense voucher ${transactionId} submitted successfully. Awaiting second committee member approval.`,
       transactionId,
       expenseId: expense.id,
     };
@@ -117,7 +138,8 @@ export async function recordExpense(formData: FormData) {
 }
 
 /**
- * Approve an expense voucher
+ * Approve an expense voucher.
+ * CRITICAL RULE: The creator cannot approve their own expense!
  */
 export async function approveExpense(expenseId: string) {
   const session = await auth();
@@ -128,9 +150,19 @@ export async function approveExpense(expenseId: string) {
   try {
     const expense = await prisma.expense.findUnique({
       where: { id: expenseId },
+      include: { creator: { select: { name: true, email: true } } },
     });
+
     if (!expense) return { error: "Expense not found." };
     if (expense.status === "APPROVED") return { error: "Expense is already approved." };
+    if (expense.status === "REJECTED") return { error: "Expense has been rejected and cannot be approved." };
+
+    // STRICT TWO-PERSON APPROVAL CHECK
+    if (expense.createdBy === session.user.id) {
+      return {
+        error: "Two-Person Approval Rule Violation: The creator of an expense cannot approve their own voucher. A different committee member must review and approve it.",
+      };
+    }
 
     await prisma.expense.update({
       where: { id: expenseId },
@@ -141,7 +173,7 @@ export async function approveExpense(expenseId: string) {
       },
     });
 
-    // Deduct fund balance
+    // Deduct fund balance now that second person has approved
     if (expense.fundId) {
       await prisma.fund.update({
         where: { id: expense.fundId },
@@ -158,17 +190,85 @@ export async function approveExpense(expenseId: string) {
         action: "EXPENSE_APPROVE",
         entityType: "Expense",
         entityId: expense.id,
-        newValue: JSON.stringify({ approvedBy: session.user.id }),
+        newValue: JSON.stringify({
+          approvedBy: session.user.id,
+          approverName: session.user.name,
+          creatorId: expense.createdBy,
+          amountPaise: expense.amount,
+        }),
+        reason: `Dual approval completed by ${session.user.name}`,
       },
     });
 
     revalidatePath("/dashboard/finance");
     revalidatePath("/dashboard");
 
-    return { success: true, message: `Voucher ${expense.transactionId} approved.` };
+    return { success: true, message: `Voucher ${expense.transactionId} approved by second committee member.` };
   } catch (error: any) {
     console.error("Error approving expense:", error);
     return { error: error.message || "Failed to approve expense." };
+  }
+}
+
+/**
+ * Reject an expense voucher with mandatory documented reason
+ */
+export async function rejectExpense(formData: FormData) {
+  const session = await auth();
+  if (!session || (session.user.role !== "SUPER_ADMIN" && session.user.role !== "COMMITTEE_MEMBER")) {
+    return { error: "Unauthorized. Committee permissions required." };
+  }
+
+  const expenseId = formData.get("expenseId") as string;
+  const rejectionReason = (formData.get("rejectionReason") as string)?.trim();
+
+  if (!expenseId || !rejectionReason) {
+    return { error: "A specific rejection reason is mandatory to reject an expense voucher." };
+  }
+
+  try {
+    const expense = await prisma.expense.findUnique({
+      where: { id: expenseId },
+    });
+
+    if (!expense) return { error: "Expense not found." };
+    if (expense.status === "APPROVED") {
+      return { error: "Expense is already approved and posted. Reverse the voucher instead." };
+    }
+    if (expense.status === "REJECTED") return { error: "Expense is already rejected." };
+
+    await prisma.expense.update({
+      where: { id: expenseId },
+      data: {
+        status: "REJECTED",
+        rejectionReason,
+        approvedBy: session.user.id, // Recorded as reviewing officer
+        approvedAt: new Date(),
+      },
+    });
+
+    // Audit log
+    await prisma.auditLog.create({
+      data: {
+        actorId: session.user.id,
+        action: "EXPENSE_REJECT",
+        entityType: "Expense",
+        entityId: expense.id,
+        newValue: JSON.stringify({
+          rejectionReason,
+          rejectedBy: session.user.id,
+        }),
+        reason: `Expense rejected: ${rejectionReason}`,
+      },
+    });
+
+    revalidatePath("/dashboard/finance");
+    revalidatePath("/dashboard");
+
+    return { success: true, message: `Voucher ${expense.transactionId} rejected. Reason recorded in audit log.` };
+  } catch (error: any) {
+    console.error("Error rejecting expense:", error);
+    return { error: error.message || "Failed to reject expense." };
   }
 }
 

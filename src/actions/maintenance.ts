@@ -22,7 +22,14 @@ export async function generateMonthlyBills(formData: FormData) {
     return { error: "Invalid billing period format. Expected YYYY-MM." };
   }
 
-  const dueDate = dueDateStr ? new Date(dueDateStr) : new Date(new Date().getFullYear(), new Date().getMonth(), 15);
+  // Fetch configured billing due day (default: 10th of each month)
+  const dueDaySetting = await prisma.societySetting.findUnique({
+    where: { key: "billing_due_day" },
+  });
+  const dueDay = parseInt(dueDaySetting?.value || "10", 10);
+  const [periodYear, periodMonth] = billingPeriod.split("-").map(Number);
+  const defaultDueDate = new Date(periodYear, periodMonth - 1, dueDay, 23, 59, 59);
+  const dueDate = dueDateStr ? new Date(dueDateStr) : defaultDueDate;
 
   try {
     // 1. Get active maintenance rates from database
@@ -161,6 +168,7 @@ export async function getFlatPaymentPrefill(flatId: string, billingMonth?: strin
     // Fetch all bills for this flat
     const bills = await prisma.maintenanceBill.findMany({
       where: { flatId },
+      include: { penalties: true },
       orderBy: { billingPeriod: "asc" },
     });
 
@@ -204,16 +212,28 @@ export async function getFlatPaymentPrefill(flatId: string, billingMonth?: strin
         closingBalance: currentMonthBill.closingBalance,
         status: currentMonthBill.paymentStatus,
         dueDate: currentMonthBill.dueDate,
+        principalDue: Math.max(0, currentMonthBill.closingBalance - (currentMonthBill.penalties || []).filter(p => p.status === "OUTSTANDING").reduce((sum, p) => sum + p.amountPaise, 0)),
+        penaltyDue: (currentMonthBill.penalties || []).filter(p => p.status === "OUTSTANDING").reduce((sum, p) => sum + p.amountPaise, 0),
+        penalties: currentMonthBill.penalties || [],
       } : null,
-      pendingBills: pendingBills.map((b) => ({
-        id: b.id,
-        billingPeriod: b.billingPeriod,
-        totalDue: b.totalDue,
-        totalPaid: b.totalPaid,
-        remainingPaise: b.totalDue - b.totalPaid,
-        status: b.paymentStatus,
-        dueDate: b.dueDate,
-      })),
+      pendingBills: pendingBills.map((b) => {
+        const penaltyDue = (b.penalties || []).filter(p => p.status === "OUTSTANDING").reduce((sum, p) => sum + p.amountPaise, 0);
+        const remainingPaise = b.totalDue - b.totalPaid;
+        const principalDue = Math.max(0, remainingPaise - penaltyDue);
+
+        return {
+          id: b.id,
+          billingPeriod: b.billingPeriod,
+          totalDue: b.totalDue,
+          totalPaid: b.totalPaid,
+          remainingPaise,
+          principalDue,
+          penaltyDue,
+          penalties: b.penalties || [],
+          status: b.paymentStatus,
+          dueDate: b.dueDate,
+        };
+      }),
       recentPayments: payments.map((p) => ({
         id: p.id,
         receiptNumber: p.receiptNumber,
@@ -434,7 +454,10 @@ export async function getFlatFinancialProfile(flatId: string) {
         block: true,
         maintenanceBills: {
           orderBy: { billingPeriod: "desc" },
-          include: { payments: { include: { payment: true } } },
+          include: {
+            payments: { include: { payment: true } },
+            penalties: true,
+          },
         },
       },
     });
@@ -461,6 +484,13 @@ export async function getFlatFinancialProfile(flatId: string) {
     const totalPaidPaise = flat.maintenanceBills.reduce((acc, b) => acc + b.totalPaid, 0);
     const closingOutstandingPaise = flat.maintenanceBills.reduce((acc, b) => acc + (b.totalDue - b.totalPaid), 0);
 
+    // Separate Principal vs Penalty calculations
+    const allPenalties = flat.maintenanceBills.flatMap((b) => b.penalties || []);
+    const totalPenaltiesPaise = allPenalties.filter((p) => p.status === "OUTSTANDING").reduce((acc, p) => acc + p.amountPaise, 0);
+    const totalPenaltiesWaivedPaise = allPenalties.filter((p) => p.status === "WAIVED").reduce((acc, p) => acc + p.waivedAmountPaise, 0);
+    const totalPenaltiesPaidPaise = allPenalties.filter((p) => p.status === "PAID").reduce((acc, p) => acc + p.paidAmountPaise, 0);
+    const principalDuePaise = Math.max(0, closingOutstandingPaise - totalPenaltiesPaise);
+
     return {
       success: true,
       flat: {
@@ -482,24 +512,37 @@ export async function getFlatFinancialProfile(flatId: string) {
         totalDuePaise,
         totalPaidPaise,
         closingOutstandingPaise,
+        principalDuePaise,
+        totalPenaltiesPaise,
+        totalPenaltiesWaivedPaise,
+        totalPenaltiesPaidPaise,
       },
-      bills: flat.maintenanceBills.map((b) => ({
-        id: b.id,
-        billNumber: b.billNumber,
-        billingPeriod: b.billingPeriod,
-        occupancyStatus: b.occupancyStatus,
-        rateApplied: b.rateApplied,
-        openingBalance: b.openingBalance,
-        currentCharge: b.currentCharge,
-        adjustments: b.adjustments,
-        totalDue: b.totalDue,
-        totalPaid: b.totalPaid,
-        closingBalance: b.closingBalance,
-        dueDate: b.dueDate,
-        paymentStatus: b.paymentStatus,
-        isOverdue: b.paymentStatus !== "PAID" && new Date(b.dueDate) < new Date(),
-        notes: b.notes,
-      })),
+      bills: flat.maintenanceBills.map((b) => {
+        const billPenalties = b.penalties || [];
+        const penaltyDue = billPenalties.filter((p) => p.status === "OUTSTANDING").reduce((sum, p) => sum + p.amountPaise, 0);
+        const principalDue = Math.max(0, b.closingBalance - penaltyDue);
+
+        return {
+          id: b.id,
+          billNumber: b.billNumber,
+          billingPeriod: b.billingPeriod,
+          occupancyStatus: b.occupancyStatus,
+          rateApplied: b.rateApplied,
+          openingBalance: b.openingBalance,
+          currentCharge: b.currentCharge,
+          adjustments: b.adjustments,
+          totalDue: b.totalDue,
+          totalPaid: b.totalPaid,
+          closingBalance: b.closingBalance,
+          principalDue,
+          penaltyDue,
+          penalties: billPenalties,
+          dueDate: b.dueDate,
+          paymentStatus: b.paymentStatus,
+          isOverdue: b.paymentStatus !== "PAID" && new Date(b.dueDate) < new Date(),
+          notes: b.notes,
+        };
+      }),
       payments: payments.map((p) => ({
         id: p.id,
         receiptNumber: p.receiptNumber,
@@ -580,3 +623,224 @@ export async function updateMaintenanceRate(formData: FormData) {
     return { error: error.message || "Failed to update rate." };
   }
 }
+
+/**
+ * Evaluate overdue bills and apply the configurable ₹100 penalty.
+ * STRICT POLICY RULES:
+ * 1. Checks if late_penalty_enabled is true in society settings.
+ *    If false, DO NOT apply any penalties (pending committee confirmation).
+ * 2. Checks effective date (does not retroactively apply to historical bills without approval).
+ * 3. Prevents duplicate penalties (if frequency is ONCE_PER_BILL).
+ * 4. Records penalty in BillPenalty model with policy version, audit log, and recalculates bill balance.
+ */
+export async function applyOverduePenalties() {
+  const session = await auth();
+  if (!session || (session.user.role !== "SUPER_ADMIN" && session.user.role !== "COMMITTEE_MEMBER")) {
+    return { error: "Unauthorized. Committee permissions required." };
+  }
+
+  try {
+    const settings = await prisma.societySetting.findMany({
+      where: {
+        key: {
+          in: [
+            "late_penalty_enabled",
+            "late_penalty_amount_paise",
+            "late_penalty_frequency",
+            "late_penalty_grace_days",
+            "late_penalty_effective_date",
+          ],
+        },
+      },
+    });
+
+    const settingsMap = new Map(settings.map((s) => [s.key, s.value]));
+    const isEnabled = settingsMap.get("late_penalty_enabled") === "true";
+    const penaltyAmountPaise = parseInt(settingsMap.get("late_penalty_amount_paise") || "10000", 10); // ₹100 default
+    const frequency = settingsMap.get("late_penalty_frequency") || "ONCE_PER_BILL";
+    const graceDays = parseInt(settingsMap.get("late_penalty_grace_days") || "0", 10);
+    const effectiveDateStr = settingsMap.get("late_penalty_effective_date") || "";
+    const effectiveDate = effectiveDateStr ? new Date(effectiveDateStr) : null;
+
+    if (!isEnabled) {
+      return {
+        success: false,
+        message: "Late-payment penalties are currently disabled pending formal committee resolution. No penalties were applied.",
+        appliedCount: 0,
+      };
+    }
+
+    const now = new Date();
+    // Fetch unpaid/overdue bills with closing balance > 0
+    const bills = await prisma.maintenanceBill.findMany({
+      where: {
+        paymentStatus: { in: ["UNPAID", "PARTIALLY_PAID", "OVERDUE"] },
+        closingBalance: { gt: 0 },
+      },
+      include: {
+        penalties: true,
+        flat: true,
+      },
+    });
+
+    let appliedCount = 0;
+    let skippedCount = 0;
+
+    for (const bill of bills) {
+      // Check grace period
+      const graceThreshold = new Date(bill.dueDate.getTime() + graceDays * 86400000);
+      if (now <= graceThreshold) {
+        skippedCount++;
+        continue;
+      }
+
+      // Check effective date (prospectively only)
+      if (effectiveDate && bill.dueDate < effectiveDate) {
+        skippedCount++;
+        continue;
+      }
+
+      // Check existing penalties on this bill
+      const activePenalties = bill.penalties.filter((p) => p.status === "OUTSTANDING" || p.status === "PAID");
+      if (frequency === "ONCE_PER_BILL" && activePenalties.length > 0) {
+        skippedCount++;
+        continue;
+      }
+
+      // Apply ₹100 penalty
+      await prisma.$transaction(async (tx) => {
+        const penalty = await tx.billPenalty.create({
+          data: {
+            billId: bill.id,
+            amountPaise: penaltyAmountPaise,
+            appliedDate: now,
+            status: "OUTSTANDING",
+            policyVersion: "v1.0 (₹100 Overdue Charge)",
+            appliedBy: session.user.id,
+            notes: `Late-payment penalty of ₹${penaltyAmountPaise / 100} applied for overdue bill ${bill.billNumber}`,
+          },
+        });
+
+        // Update bill closing balance and totalDue
+        await tx.maintenanceBill.update({
+          where: { id: bill.id },
+          data: {
+            totalDue: { increment: penaltyAmountPaise },
+            closingBalance: { increment: penaltyAmountPaise },
+            paymentStatus: "OVERDUE",
+          },
+        });
+
+        // Audit log
+        await tx.auditLog.create({
+          data: {
+            actorId: session.user.id,
+            action: "PENALTY_APPLY",
+            entityType: "BillPenalty",
+            entityId: penalty.id,
+            newValue: JSON.stringify({
+              billNumber: bill.billNumber,
+              flatCode: bill.flat.flatCode,
+              amountPaise: penaltyAmountPaise,
+              frequency,
+            }),
+            reason: `Late payment penalty applied after due date (${bill.dueDate.toISOString().split("T")[0]})`,
+          },
+        });
+      });
+
+      appliedCount++;
+    }
+
+    revalidatePath("/dashboard/maintenance");
+    revalidatePath("/dashboard");
+
+    return {
+      success: true,
+      message: `Processed late penalties: ${appliedCount} applied (₹${penaltyAmountPaise / 100} each), ${skippedCount} skipped (grace period, effective date, or already charged).`,
+      appliedCount,
+      skippedCount,
+    };
+  } catch (error: any) {
+    console.error("Error applying late penalties:", error);
+    return { error: error.message || "Failed to process late penalties." };
+  }
+}
+
+/**
+ * Waive an outstanding penalty with mandatory justification and audit trail.
+ */
+export async function waivePenalty(formData: FormData) {
+  const session = await auth();
+  if (!session || (session.user.role !== "SUPER_ADMIN" && session.user.role !== "COMMITTEE_MEMBER")) {
+    return { error: "Unauthorized. Committee permissions required to waive penalties." };
+  }
+
+  const penaltyId = formData.get("penaltyId") as string;
+  const waivedReason = (formData.get("waivedReason") as string)?.trim();
+
+  if (!penaltyId || !waivedReason) {
+    return { error: "A written justification reason is mandatory to waive a penalty." };
+  }
+
+  try {
+    const penalty = await prisma.billPenalty.findUnique({
+      where: { id: penaltyId },
+      include: { bill: true },
+    });
+
+    if (!penalty) return { error: "Penalty record not found." };
+    if (penalty.status === "WAIVED") return { error: "Penalty has already been waived." };
+    if (penalty.status === "PAID") return { error: "Paid penalty cannot be waived. Reverse the payment instead." };
+
+    await prisma.$transaction(async (tx) => {
+      await tx.billPenalty.update({
+        where: { id: penaltyId },
+        data: {
+          status: "WAIVED",
+          waivedAmountPaise: penalty.amountPaise,
+          waivedReason,
+          waivedBy: session.user.id,
+          waivedAt: new Date(),
+        },
+      });
+
+      // Recalculate bill totalDue and closing balance
+      await tx.maintenanceBill.update({
+        where: { id: penalty.billId },
+        data: {
+          totalDue: { decrement: penalty.amountPaise },
+          closingBalance: { decrement: penalty.amountPaise },
+        },
+      });
+
+      // Audit log
+      await tx.auditLog.create({
+        data: {
+          actorId: session.user.id,
+          action: "PENALTY_WAIVE",
+          entityType: "BillPenalty",
+          entityId: penalty.id,
+          newValue: JSON.stringify({
+            billNumber: penalty.bill.billNumber,
+            waivedAmountPaise: penalty.amountPaise,
+            waivedReason,
+          }),
+          reason: `Penalty waived by ${session.user.name}: ${waivedReason}`,
+        },
+      });
+    });
+
+    revalidatePath("/dashboard/maintenance");
+    revalidatePath("/dashboard");
+
+    return {
+      success: true,
+      message: `Penalty of ₹${penalty.amountPaise / 100} on bill ${penalty.bill.billNumber} successfully waived. Documented in audit history.`,
+    };
+  } catch (error: any) {
+    console.error("Error waiving penalty:", error);
+    return { error: error.message || "Failed to waive penalty." };
+  }
+}
+

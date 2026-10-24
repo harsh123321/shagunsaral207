@@ -16,6 +16,12 @@ export default async function FinancePage() {
       include: {
         category: true,
         fund: true,
+        creator: {
+          select: { id: true, name: true, email: true },
+        },
+        approver: {
+          select: { id: true, name: true, email: true },
+        },
       },
       orderBy: { transactionDate: "desc" },
       take: 100,
@@ -46,6 +52,7 @@ export default async function FinancePage() {
       expenseCategories={expenseCategories}
       incomeCategories={incomeCategories}
       userRole={session.user.role}
+      currentUserId={session.user.id}
     />
   );
 }

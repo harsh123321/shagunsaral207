@@ -10,13 +10,14 @@ export default async function MaintenancePage() {
   const now = new Date();
   const currentPeriod = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 
-  // Fetch all maintenance bills and payments
-  const [bills, payments, rates, flats] = await Promise.all([
+  // Fetch all maintenance bills, payments, rates, flats, and settings
+  const [bills, payments, rates, flats, settingsRecords] = await Promise.all([
     prisma.maintenanceBill.findMany({
       include: {
         flat: {
           include: { block: true },
         },
+        penalties: true,
       },
       orderBy: [{ billingPeriod: "desc" }, { flat: { flatCode: "asc" } }],
     }),
@@ -32,7 +33,13 @@ export default async function MaintenancePage() {
       include: { block: true },
       orderBy: [{ block: { name: "asc" } }, { flatNumber: "asc" }],
     }),
+    prisma.societySetting.findMany(),
   ]);
+
+  const settingsMap: Record<string, string> = {};
+  for (const s of settingsRecords) {
+    settingsMap[s.key] = s.value;
+  }
 
   // Map flat to payments for receipt display
   const flatsById = new Map(flats.map((f) => [f.id, f]));
@@ -49,6 +56,7 @@ export default async function MaintenancePage() {
       flats={flats}
       userRole={session.user.role}
       currentPeriod={currentPeriod}
+      settings={settingsMap}
     />
   );
 }

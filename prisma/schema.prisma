@@ -115,6 +115,12 @@ enum AuditAction {
   EXPENSE_APPROVE
   EXPENSE_REJECT
   BANK_RECONCILE
+  PENALTY_APPLY
+  PENALTY_WAIVE
+  BACKUP_CREATE
+  BACKUP_RESTORE
+  SETTING_UPDATE
+  EMERGENCY_EXPENSE
 }
 
 enum NotificationType {
@@ -177,6 +183,8 @@ model User {
   donations       Donation[]
   uploadedDocuments Document[]
   bankReconciliations BankReconciliation[]
+  penaltyWaivers      BillPenalty[]        @relation("PenaltyWaiver")
+  backupsCreated      BackupRecord[]       @relation("BackupCreator")
 
   @@map("users")
 }
@@ -348,6 +356,7 @@ model MaintenanceBill {
   flat     Flat      @relation(fields: [flatId], references: [id])
   creator  User?     @relation("BillCreator", fields: [generatedBy], references: [id])
   payments PaymentAllocation[]
+  penalties BillPenalty[]
 
   @@unique([flatId, billingPeriod])
   @@index([flatId])
@@ -477,6 +486,8 @@ model Expense {
   fundId          String?
   budgetId        String?
   status          ExpenseStatus @default(DRAFT)
+  isEmergency     Boolean       @default(false)
+  emergencyReason String?
   notes           String?
   createdBy       String?
   approvedBy      String?
@@ -860,3 +871,60 @@ model BankReconciliation {
   @@index([periodEnd])
   @@map("bank_reconciliations")
 }
+
+// ============================================================================
+// BILL PENALTIES (CONFIGURABLE LATE-PAYMENT CHARGES)
+// ============================================================================
+
+model BillPenalty {
+  id                String          @id @default(cuid())
+  billId            String
+  amountPaise       Int             @default(10000) // ₹100 in paise
+  appliedDate       DateTime        @default(now())
+  status            String          @default("OUTSTANDING") // OUTSTANDING, PAID, PARTIALLY_PAID, WAIVED, CANCELLED
+  paidAmountPaise   Int             @default(0)
+  waivedAmountPaise Int             @default(0)
+  waivedReason      String?
+  waivedBy          String?
+  waivedAt          DateTime?
+  policyVersion     String          @default("v1.0")
+  appliedBy         String?         // User ID or "SYSTEM_AUTO"
+  notes             String?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  bill              MaintenanceBill @relation(fields: [billId], references: [id], onDelete: Cascade)
+  waiverUser        User?           @relation("PenaltyWaiver", fields: [waivedBy], references: [id])
+
+  @@index([billId])
+  @@index([status])
+  @@map("bill_penalties")
+}
+
+// ============================================================================
+// SYSTEM BACKUPS & AUDIT VERIFICATION
+// ============================================================================
+
+model BackupRecord {
+  id              String    @id @default(cuid())
+  fileName        String
+  filePath        String
+  fileSizeBytes   Int
+  checksumSha256  String
+  triggerType     String    // "AUTOMATED_DAILY", "MANUAL", "PRE_RESTORE"
+  status          String    // "SUCCESS", "FAILED", "VERIFIED", "CORRUPTED"
+  recordCount     Int
+  retentionDays   Int       @default(30)
+  verificationLog String?   @db.Text
+  verifiedAt      DateTime?
+  errorMessage    String?
+  createdById     String?
+  createdAt       DateTime  @default(now())
+
+  creator         User?     @relation("BackupCreator", fields: [createdById], references: [id])
+
+  @@index([createdAt])
+  @@index([status])
+  @@map("backup_records")
+}
+

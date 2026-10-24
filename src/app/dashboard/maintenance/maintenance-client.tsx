@@ -8,6 +8,7 @@ import {
   updateMaintenanceRate,
   getFlatPaymentPrefill,
   getFlatFinancialProfile,
+  waivePenalty,
 } from "@/actions/maintenance";
 import {
   CreditCard,
@@ -32,6 +33,9 @@ import {
   Building2,
   User,
   ShieldAlert,
+  ShieldCheck,
+  Settings,
+  Percent,
 } from "lucide-react";
 
 interface MaintenanceClientProps {
@@ -41,6 +45,7 @@ interface MaintenanceClientProps {
   flats: any[];
   userRole: string;
   currentPeriod: string;
+  settings?: Record<string, string>;
 }
 
 export default function MaintenanceClient({
@@ -50,6 +55,7 @@ export default function MaintenanceClient({
   flats,
   userRole,
   currentPeriod,
+  settings = {},
 }: MaintenanceClientProps) {
   const [activeTab, setActiveTab] = useState<"grid" | "report" | "rates">("grid");
 
@@ -71,6 +77,11 @@ export default function MaintenanceClient({
   const [showDetailDrawer, setShowDetailDrawer] = useState(false);
   const [showReceiptModal, setShowReceiptModal] = useState<any | null>(null);
   const [showRateModal, setShowRateModal] = useState(false);
+
+  // Penalty Waiver State
+  const [showWaiveModal, setShowWaiveModal] = useState(false);
+  const [selectedPenaltyForWaiver, setSelectedPenaltyForWaiver] = useState<any | null>(null);
+  const [waiveReason, setWaiveReason] = useState("");
 
   // Prefilled Payment State
   const [prefillLoading, setPrefillLoading] = useState(false);
@@ -94,6 +105,13 @@ export default function MaintenanceClient({
 
   const isAdmin = userRole === "SUPER_ADMIN" || userRole === "COMMITTEE_MEMBER";
   const isSuperAdmin = userRole === "SUPER_ADMIN";
+
+  // Society Confirmed Settings
+  const dueDay = parseInt(settings.billing_due_day || "10", 10);
+  const graceDays = parseInt(settings.billing_grace_period_days || "0", 10);
+  const penaltyEnabled = settings.late_penalty_enabled === "true";
+  const penaltyAmountPaise = parseInt(settings.late_penalty_amount_paise || "10000", 10);
+  const penaltyFrequency = settings.late_penalty_frequency || "ONCE_PER_BILL";
 
   // Rates lookup
   const ownerRatePaise = rates.find((r) => r.occupancyType === "OWNER_OCCUPIED")?.rateInPaise || 300000;
@@ -126,7 +144,13 @@ export default function MaintenanceClient({
       const totalPaid = bill ? bill.totalPaid : 0;
       const closingBalance = bill ? bill.closingBalance : applicableRatePaise;
 
-      // Status determination: Distinguish "Unpaid" vs "Overdue"
+      // Penalties segregation
+      const penalties = bill?.penalties || [];
+      const activePenalties = penalties.filter((p: any) => p.status === "OUTSTANDING");
+      const penaltyDue = activePenalties.reduce((sum: number, p: any) => sum + p.amountPaise, 0);
+      const principalDue = Math.max(0, closingBalance - penaltyDue);
+
+      // Status determination: Distinguish "Unpaid" vs "Overdue" factoring in configured grace period
       let status: "Paid" | "Partially Paid" | "Unpaid" | "Overdue" | "Not Generated" = "Not Generated";
       if (bill) {
         if (bill.paymentStatus === "PAID" || closingBalance === 0) {
@@ -134,7 +158,9 @@ export default function MaintenanceClient({
         } else if (bill.totalPaid > 0) {
           status = "Partially Paid";
         } else {
-          const isPastDue = new Date(bill.dueDate) < new Date();
+          const dueDate = new Date(bill.dueDate);
+          const graceThreshold = new Date(dueDate.getTime() + graceDays * 86400000);
+          const isPastDue = new Date() > graceThreshold;
           status = isPastDue ? "Overdue" : "Unpaid";
         }
       }
@@ -153,11 +179,15 @@ export default function MaintenanceClient({
         totalDue,
         totalPaid,
         closingBalance,
+        principalDue,
+        penaltyDue,
+        penalties,
+        dueDate: bill ? bill.dueDate : null,
         status,
         latestPayment,
       };
     });
-  }, [flats, bills, payments, selectedPeriod, ownerRatePaise, rentedRatePaise]);
+  }, [flats, bills, payments, selectedPeriod, ownerRatePaise, rentedRatePaise, graceDays]);
 
   // Filtered and Sorted Flat Entries
   const filteredFlats = useMemo(() => {
@@ -211,6 +241,8 @@ export default function MaintenanceClient({
     const totalAssessedPaise = filteredFlats.reduce((sum, f) => sum + f.totalDue, 0);
     const totalCollectedPaise = filteredFlats.reduce((sum, f) => sum + f.totalPaid, 0);
     const totalOutstandingPaise = filteredFlats.reduce((sum, f) => sum + f.closingBalance, 0);
+    const totalPrincipalOutstandingPaise = filteredFlats.reduce((sum, f) => sum + (f.principalDue || 0), 0);
+    const totalPenaltiesOutstandingPaise = filteredFlats.reduce((sum, f) => sum + (f.penaltyDue || 0), 0);
 
     const paidCount = filteredFlats.filter((f) => f.status === "Paid").length;
     const partialCount = filteredFlats.filter((f) => f.status === "Partially Paid").length;
@@ -222,6 +254,8 @@ export default function MaintenanceClient({
       totalAssessedPaise,
       totalCollectedPaise,
       totalOutstandingPaise,
+      totalPrincipalOutstandingPaise,
+      totalPenaltiesOutstandingPaise,
       paidCount,
       partialCount,
       unpaidCount,
@@ -277,6 +311,34 @@ export default function MaintenanceClient({
     setFlatDetailLoading(false);
     if (res.success) {
       setFlatDetailData(res);
+    }
+  }
+
+  // Handle Penalty Waiver Submit
+  async function handleWaivePenalty(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedPenaltyForWaiver || !waiveReason.trim()) {
+      alert("A written justification reason is mandatory to waive a penalty.");
+      return;
+    }
+    setIsSubmitting(true);
+    const formData = new FormData();
+    formData.append("penaltyId", selectedPenaltyForWaiver.id);
+    formData.append("waivedReason", waiveReason.trim());
+
+    const res = await waivePenalty(formData);
+    setIsSubmitting(false);
+
+    if (res.error) {
+      alert(res.error);
+    } else {
+      alert(res.message);
+      setShowWaiveModal(false);
+      setSelectedPenaltyForWaiver(null);
+      setWaiveReason("");
+      if (flatDetailData?.flat?.id) {
+        handleOpenDetails(flatDetailData.flat.id);
+      }
     }
   }
 
@@ -414,6 +476,36 @@ export default function MaintenanceClient({
         )}
       </div>
 
+      {/* Society Policy Notice & Due Date Status */}
+      <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-gradient-to-r from-primary-50 via-surface-50 to-amber-50 dark:from-primary-950/40 dark:via-surface-900/60 dark:to-amber-950/30 border border-primary-200/80 dark:border-primary-800/50 rounded-xl text-xs">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-primary-600 text-white flex flex-col items-center justify-center font-bold shadow-xs">
+            <span className="text-[10px] uppercase tracking-wider leading-none">Due</span>
+            <span className="text-sm leading-none mt-0.5">{dueDay}th</span>
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-surface-900 dark:text-white text-sm">
+                Maintenance Due Date: {dueDay}th of Each Month
+              </span>
+              <span className="badge badge-primary text-[10px]">Society Policy</span>
+            </div>
+            <p className="text-surface-600 dark:text-surface-400 mt-0.5">
+              Grace Period: <span className="font-semibold text-surface-800 dark:text-surface-200">{graceDays > 0 ? `${graceDays} calendar days` : "0 days (Strict due date)"}</span> &middot;
+              Late Penalty: <span className="font-semibold text-surface-800 dark:text-surface-200">{penaltyEnabled ? `₹${penaltyAmountPaise / 100} (${penaltyFrequency === "ONCE_PER_BILL" ? "Once per overdue bill" : "Recurring monthly"})` : "Disabled (Pending formal committee confirmation)"}</span>
+            </p>
+          </div>
+        </div>
+        {isAdmin && (
+          <a
+            href="/dashboard/admin/settings"
+            className="btn btn-outline py-1.5 px-3 text-xs flex items-center gap-1.5"
+          >
+            <Settings className="w-3.5 h-3.5" /> Modify Billing Policies &rarr;
+          </a>
+        )}
+      </div>
+
       {/* Summary KPI Cards (Reflecting Selected Period & Filters) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="card p-5 border-l-4 border-l-primary-500">
@@ -457,22 +549,32 @@ export default function MaintenanceClient({
           <p className="text-2xl font-bold text-amber-600 dark:text-amber-400">
             {summaryMetrics.unpaidCount} Flats
           </p>
-          <p className="text-xs text-surface-400 mt-1">Within active grace period</p>
+          <p className="text-xs text-surface-400 mt-1">Within {graceDays > 0 ? `${graceDays}-day grace period` : "due period"}</p>
         </div>
 
         <div className="card p-5 border-l-4 border-l-red-500">
           <div className="flex items-center justify-between mb-1">
             <span className="text-xs font-semibold text-surface-500 dark:text-surface-400 uppercase tracking-wider">
-              Overdue / Pending Arrears
+              Outstanding Dues &amp; Arrears
             </span>
             <AlertTriangle className="w-4 h-4 text-red-500" />
           </div>
           <p className="text-2xl font-extrabold text-red-600 dark:text-red-400">
             {formatCurrency(summaryMetrics.totalOutstandingPaise)}
           </p>
-          <p className="text-xs text-red-500 font-semibold mt-1">
-            {summaryMetrics.overdueCount} Overdue Flats
-          </p>
+          <div className="mt-1 text-[11px] space-y-0.5">
+            <p className="text-surface-500 dark:text-surface-400">
+              Principal: <span className="font-semibold text-surface-700 dark:text-surface-300">{formatCurrency(summaryMetrics.totalPrincipalOutstandingPaise)}</span>
+              {summaryMetrics.totalPenaltiesOutstandingPaise > 0 && (
+                <span className="ml-2 text-amber-600 dark:text-amber-400">
+                  Penalty: <span className="font-bold">{formatCurrency(summaryMetrics.totalPenaltiesOutstandingPaise)}</span>
+                </span>
+              )}
+            </p>
+            <p className="text-red-500 font-medium">
+              {summaryMetrics.overdueCount} Overdue Flats &middot; {summaryMetrics.unpaidCount} Unpaid
+            </p>
+          </div>
         </div>
       </div>
 
@@ -682,9 +784,16 @@ export default function MaintenanceClient({
                             </span>
                           </td>
                           <td>
-                            <span className={`text-xs font-bold ${hasBalance ? "text-red-600 dark:text-red-400" : "text-surface-400"}`}>
-                              {formatCurrency(entry.closingBalance)}
-                            </span>
+                            <div>
+                              <span className={`text-xs font-bold ${hasBalance ? "text-red-600 dark:text-red-400" : "text-surface-400"}`}>
+                                {formatCurrency(entry.closingBalance)}
+                              </span>
+                              {entry.penaltyDue > 0 && (
+                                <span className="block text-[10px] text-amber-600 dark:text-amber-400 font-semibold">
+                                  +{formatCurrency(entry.penaltyDue)} penalty
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td>
                             <span
@@ -934,8 +1043,20 @@ export default function MaintenanceClient({
                       {formatCurrency(prefillData.monthlyRatePaise)}/mo
                     </span>
                   </div>
+                  <div className="flex justify-between">
+                    <span className="text-surface-600 dark:text-surface-400">Maintenance Due Date:</span>
+                    <span className="font-semibold text-primary-700 dark:text-primary-300">
+                      {dueDay}th of each month
+                    </span>
+                  </div>
+                  {prefillData.penaltyDuePaise > 0 && (
+                    <div className="flex justify-between text-amber-700 dark:text-amber-400">
+                      <span>Overdue Late Penalty Due:</span>
+                      <span className="font-bold">{formatCurrency(prefillData.penaltyDuePaise)}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between border-t border-primary-200/50 dark:border-primary-900/50 pt-2">
-                    <span className="font-semibold text-surface-700 dark:text-surface-300">Total Outstanding Arrears:</span>
+                    <span className="font-semibold text-surface-700 dark:text-surface-300">Total Outstanding Balance:</span>
                     <span className="font-extrabold text-red-600 dark:text-red-400">
                       {formatCurrency(prefillData.totalOutstandingPaise)}
                     </span>
@@ -1133,17 +1254,32 @@ export default function MaintenanceClient({
               </div>
             ) : flatDetailData ? (
               <div className="py-4 space-y-6">
-                {/* Outstanding Card */}
-                <div className="p-4 rounded-xl bg-surface-50 dark:bg-surface-800 border border-surface-200 dark:border-surface-700 flex justify-between items-center">
-                  <div>
-                    <span className="text-xs text-surface-500 uppercase font-semibold">Current Balance Due</span>
-                    <p className="text-2xl font-black text-red-600 dark:text-red-400">
-                      {formatCurrency(flatDetailData.summary?.closingOutstandingPaise || 0)}
-                    </p>
+                {/* Outstanding Card with Principal & Penalty Segregation */}
+                <div className="p-4 rounded-xl bg-surface-50 dark:bg-surface-800 border border-surface-200 dark:border-surface-700 space-y-2">
+                  <div className="flex justify-between items-center">
+                    <div>
+                      <span className="text-xs text-surface-500 uppercase font-semibold">Total Closing Balance</span>
+                      <p className="text-2xl font-black text-red-600 dark:text-red-400">
+                        {formatCurrency(flatDetailData.summary?.closingOutstandingPaise || 0)}
+                      </p>
+                    </div>
+                    <div className="text-right text-xs space-y-1">
+                      <p className="text-surface-700 dark:text-surface-200">
+                        Principal Due: <span className="font-bold">{formatCurrency(flatDetailData.summary?.principalDuePaise || 0)}</span>
+                      </p>
+                      <p className="text-amber-600 dark:text-amber-400">
+                        Late Penalty: <span className="font-bold">{formatCurrency(flatDetailData.summary?.totalPenaltiesPaise || 0)}</span>
+                      </p>
+                      {(flatDetailData.summary?.totalPenaltiesWaivedPaise || 0) > 0 && (
+                        <p className="text-accent-600 dark:text-accent-400 text-[11px]">
+                          Waived: {formatCurrency(flatDetailData.summary?.totalPenaltiesWaivedPaise || 0)}
+                        </p>
+                      )}
+                    </div>
                   </div>
-                  <div className="text-right text-xs text-surface-500">
-                    <p>Total Assessed: {formatCurrency(flatDetailData.summary?.totalDuePaise || 0)}</p>
-                    <p className="text-accent-600">Total Paid: {formatCurrency(flatDetailData.summary?.totalPaidPaise || 0)}</p>
+                  <div className="text-[11px] text-surface-400 border-t border-surface-200 dark:border-surface-700 pt-2 flex justify-between">
+                    <span>Total Assessed: {formatCurrency(flatDetailData.summary?.totalDuePaise || 0)}</span>
+                    <span className="text-accent-600 font-semibold">Total Paid: {formatCurrency(flatDetailData.summary?.totalPaidPaise || 0)}</span>
                   </div>
                 </div>
 
@@ -1176,8 +1312,8 @@ export default function MaintenanceClient({
                       <thead>
                         <tr>
                           <th>Period</th>
-                          <th>Current Charge</th>
-                          <th>Arrears</th>
+                          <th>Due Date</th>
+                          <th>Charge</th>
                           <th>Total Due</th>
                           <th>Paid</th>
                           <th>Status</th>
@@ -1187,9 +1323,16 @@ export default function MaintenanceClient({
                         {flatDetailData.bills?.map((b: any) => (
                           <tr key={b.id}>
                             <td className="font-semibold">{b.billingPeriod}</td>
+                            <td className="text-surface-500">{new Date(b.dueDate).toLocaleDateString("en-IN")}</td>
                             <td>{formatCurrency(b.currentCharge)}</td>
-                            <td>{formatCurrency(b.openingBalance)}</td>
-                            <td className="font-bold text-surface-900 dark:text-white">{formatCurrency(b.totalDue)}</td>
+                            <td className="font-bold text-surface-900 dark:text-white">
+                              {formatCurrency(b.totalDue)}
+                              {b.penaltyDue > 0 && (
+                                <span className="block text-[10px] text-amber-600 font-normal">
+                                  (+{formatCurrency(b.penaltyDue)} penalty)
+                                </span>
+                              )}
+                            </td>
                             <td className="text-accent-600">{formatCurrency(b.totalPaid)}</td>
                             <td>
                               <span className={`badge text-[10px] ${b.paymentStatus === "PAID" ? "badge-success" : b.isOverdue ? "badge-danger" : "badge-neutral"}`}>
@@ -1201,6 +1344,58 @@ export default function MaintenanceClient({
                       </tbody>
                     </table>
                   </div>
+                </div>
+
+                {/* Late-Payment Penalties & Waivers Ledger */}
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <h4 className="font-bold text-surface-900 dark:text-white text-sm">Late-Payment Penalties &amp; Adjustments</h4>
+                    <span className="text-[11px] text-surface-500">Policy: ₹{penaltyAmountPaise / 100} / charge</span>
+                  </div>
+                  {flatDetailData.bills?.some((b: any) => b.penalties && b.penalties.length > 0) ? (
+                    <div className="space-y-2">
+                      {flatDetailData.bills.flatMap((b: any) =>
+                        (b.penalties || []).map((p: any) => (
+                          <div key={p.id} className="p-3 border border-surface-200 dark:border-surface-700 rounded-lg flex items-center justify-between text-xs bg-surface-50/50 dark:bg-surface-800/40">
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-bold text-surface-900 dark:text-white">Bill {b.billingPeriod}</span>
+                                <span className={`badge text-[10px] ${p.status === "OUTSTANDING" ? "badge-danger" : p.status === "WAIVED" ? "badge-neutral" : "badge-success"}`}>
+                                  {p.status}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-surface-500 mt-0.5">
+                                Applied: {new Date(p.appliedDate).toLocaleDateString("en-IN")} &middot; {p.policyVersion}
+                              </p>
+                              {p.status === "WAIVED" && (
+                                <p className="text-[11px] text-accent-700 dark:text-accent-400 mt-1 italic">
+                                  Waived: &ldquo;{p.waivedReason}&rdquo; (Recorded in audit trail)
+                                </p>
+                              )}
+                            </div>
+                            <div className="text-right">
+                              <span className="font-bold text-red-600 dark:text-red-400 block">{formatCurrency(p.amountPaise)}</span>
+                              {isAdmin && p.status === "OUTSTANDING" && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedPenaltyForWaiver(p);
+                                    setWaiveReason("");
+                                    setShowWaiveModal(true);
+                                  }}
+                                  className="mt-1 text-[11px] text-primary-600 dark:text-primary-400 hover:underline font-semibold"
+                                >
+                                  Waive Penalty &rarr;
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-surface-400 italic">No late penalties applied to this flat.</p>
+                  )}
                 </div>
 
                 {/* Direct Payment Receipts History */}
@@ -1332,10 +1527,13 @@ export default function MaintenanceClient({
                 <input
                   type="date"
                   name="dueDate"
-                  defaultValue={new Date(new Date().getFullYear(), new Date().getMonth() + 1, 15).toISOString().split("T")[0]}
+                  defaultValue={`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}-${String(dueDay).padStart(2, "0")}`}
                   required
                   className="input w-full"
                 />
+                <p className="text-[11px] text-primary-600 dark:text-primary-400 mt-1 font-medium">
+                  Maintenance is due on the {dueDay}th of each month per confirmed society policy.
+                </p>
               </div>
 
               <div className="flex justify-end gap-3 pt-3 border-t border-surface-100 dark:border-surface-800">
@@ -1401,6 +1599,64 @@ export default function MaintenanceClient({
                 </button>
                 <button type="submit" disabled={isSubmitting} className="btn btn-primary text-xs">
                   {isSubmitting ? "Updating..." : "Save Rate"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: WAIVE LATE PENALTY (MANDATORY WRITTEN JUSTIFICATION) */}
+      {showWaiveModal && selectedPenaltyForWaiver && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+          <div className="card max-w-md w-full p-6 animate-scaleIn bg-white dark:bg-[#111827]">
+            <div className="flex items-center justify-between pb-4 border-b border-surface-100 dark:border-surface-800">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-primary-600" />
+                <h3 className="font-bold text-surface-900 dark:text-white text-base">Waive Late-Payment Penalty</h3>
+              </div>
+              <button onClick={() => setShowWaiveModal(false)} className="text-surface-400 hover:text-surface-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleWaivePenalty} className="space-y-4 pt-4">
+              <div className="p-3 bg-amber-50 dark:bg-amber-950/40 rounded-lg text-xs text-amber-800 dark:text-amber-300 space-y-1">
+                <p><strong>Penalty Amount:</strong> {formatCurrency(selectedPenaltyForWaiver.amountPaise)}</p>
+                <p><strong>Policy Applied:</strong> {selectedPenaltyForWaiver.policyVersion}</p>
+                <p className="text-[11px] text-amber-700/80 dark:text-amber-400/80">
+                  Society financial rules require a documented written justification for all fee waivers. This action will be permanently recorded in the society audit trail.
+                </p>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-surface-700 dark:text-surface-300 block mb-1">
+                  Mandatory Written Justification / Reason <span className="text-red-500">*</span>
+                </label>
+                <textarea
+                  value={waiveReason}
+                  onChange={(e) => setWaiveReason(e.target.value)}
+                  placeholder="e.g. Bank technical outage documented with resident; verified by Hon. Treasurer."
+                  required
+                  rows={3}
+                  className="input w-full text-xs"
+                />
+              </div>
+
+              <div className="flex justify-end gap-3 pt-3 border-t border-surface-100 dark:border-surface-800">
+                <button
+                  type="button"
+                  onClick={() => setShowWaiveModal(false)}
+                  className="btn btn-ghost text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting || !waiveReason.trim()}
+                  className="btn btn-primary text-xs"
+                >
+                  {isSubmitting ? "Recording Waiver..." : "Confirm Penalty Waiver"}
                 </button>
               </div>
             </form>
