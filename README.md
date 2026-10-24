@@ -1,36 +1,107 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Shagun Saral 207 — Society Management & Financial Transparency Portal
 
-## Getting Started
+**Location:** Gandhinagar, Gujarat, India  
+**Total Units:** 192 Flats across Blocks A (50), B (50), C (46), and D (46)
 
-First, run the development server:
+A complete, production-grade society management portal built for committee members and residents of **Shagun Saral 207**. Engineered with a core focus on total financial transparency, accurate accounting calculations, strict audit trails, and modern UI/UX with dark mode support.
 
+---
+
+## 🌟 Key Features
+
+### 1. Financial Transparency & Accountability
+- **Paise-Precision Accounting:** All monetary amounts are recorded and calculated as integer paise ($1\text{ INR} = 100\text{ paise}$) to eliminate floating-point rounding errors.
+- **Dedicated Society Funds:** Ring-fenced General Maintenance Fund, Sinking Fund, Festival Fund, and Lift & Reserve Funds.
+- **Complete Income & Expense Ledger:** Income transaction classification, multi-tier expense approval workflows, vendor tracking, and digital receipt generation.
+
+### 2. Committee-Only Bank Reconciliation
+- **Restricted Access:** Society bank balance and reconciliation records are accessible exclusively to committee members (`SUPER_ADMIN` and `COMMITTEE_MEMBER`).
+- **Ledger vs. Statement Verification:** Compares verified physical bank statements against the cumulative society ledger in real time, calculating and flagging variances.
+- **Audit History:** Full log of past reconciliation statements, closing dates, reconciler identities, and audit notes.
+
+### 3. Maintenance Billing & Collection System
+- **Official 192 Flat Mapping:** Block A (50), Block B (50), Block C (46), and Block D (46) with official floor and unit numbering (e.g., A-101 to A-1302).
+- **Atomic Payment Processing:** Uses atomic `prisma.$transaction` handling multi-month bill allocations and automatic credit balance rollover.
+- **Dignified Account Categorization:** Non-stigmatizing statuses (**"Unpaid"** and **"Overdue"**) instead of legacy defaulter labels.
+- **Monthly Collection Analytics:** Collection percentages, block-by-block comparison, quick search, and one-click CSV export.
+
+### 4. Community & Resident Services
+- **Festival Funds & Celebrations:** Budget targets, voluntary and mandatory contribution tracking, celebration schedules, and expense reports.
+- **Donation Management:** Public, anonymous, or member-only visibility with instantaneous 80G/society receipt numbers.
+- **Complaints & Maintenance Requests:** Resident ticket submission, priority levels, assignment, and status timeline.
+- **Notices, Rules & Bylaws:** Digital notice board and downloadable society documentation.
+
+### 5. Modern Design System & Dark Mode
+- Full light and dark mode support with instant zero-flash theme persistence via inline hydration script.
+- Responsive design tailored for desktops, tablets, and smartphones.
+
+---
+
+## 🛠 Tech Stack
+
+- **Framework:** Next.js (App Router, Turbopack, Server Actions)
+- **Frontend:** React 19, Tailwind CSS, Lucide Icons, Radix UI
+- **Database:** PostgreSQL with Prisma ORM
+- **Authentication:** NextAuth.js v5 (Session-based, Role-Based Access Control)
+- **Validation & Security:** Zod, Bcrypt.js, RBAC permissions matrix
+
+---
+
+## 🚀 Getting Started
+
+### 1. Prerequisites
+- Node.js 18+ or 20+
+- PostgreSQL database
+
+### 2. Environment Setup
+Copy the example environment configuration:
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cp .env.example .env
+```
+Update your `.env` file with your database connection string and secret key:
+```env
+DATABASE_URL="postgresql://postgres:password@localhost:5432/shagunsaral207"
+AUTH_SECRET="your-generated-secure-random-secret"
+AUTH_URL="http://localhost:3000"
+NEXT_PUBLIC_APP_NAME="Shagun Saral 207"
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### 3. Install Dependencies
+```bash
+npm install
+```
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### 4. Database Setup & Seeding
+Push the Prisma schema to your PostgreSQL database and seed the default 192 flats, blocks, committee accounts, and rates:
+```bash
+npx prisma db push
+npx prisma db seed
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### 5. Run the Development Server
+```bash
+npm run dev
+```
+Open [http://localhost:3000](http://localhost:3000) in your browser.
 
-## Learn More
+---
 
-To learn more about Next.js, take a look at the following resources:
+## 👥 Default Roles & Test Credentials
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+| Role | Email | Password | Permissions |
+| :--- | :--- | :--- | :--- |
+| **Super Admin** | `admin@shagunsaral207.com` | `Admin@123` | Full system control, bank reconciliation, flat mapping, audit logs |
+| **Committee Member**| `treasurer@shagunsaral207.com` | `Committee@123` | Financial records, payment recording, expense approval, bank statements |
+| **Resident** | `resident.a101@shagunsaral207.com` | `Resident@123` | Personal maintenance bills, receipts, complaints, announcements |
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+---
 
-## Deploy on Vercel
+## 🌿 Git Branches
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+- `master` — Clean, production-ready release branch.
+- `test-local` — Local testing and validation branch.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+---
+
+## 📄 License
+Internal proprietary portal for **Shagun Saral 207 Co-operative Housing Society, Gandhinagar, Gujarat, India**.
