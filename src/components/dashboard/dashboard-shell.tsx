@@ -29,6 +29,12 @@ import {
   Moon,
   Landmark,
   Layers,
+  Users,
+  Briefcase,
+  Wrench,
+  Receipt,
+  ArrowDownUp,
+  FolderDown,
 } from "lucide-react";
 
 const navigationItems = [
@@ -41,6 +47,11 @@ const navigationItems = [
     label: "Maintenance",
     href: "/dashboard/maintenance",
     icon: CreditCard,
+  },
+  {
+    label: "Monthly Expenses",
+    href: "/dashboard/monthly-expenses",
+    icon: Receipt,
   },
   {
     label: "Income & Expenditure",
@@ -63,14 +74,24 @@ const navigationItems = [
     icon: Home,
   },
   {
+    label: "Committee Members",
+    href: "/dashboard/committee",
+    icon: Users,
+  },
+  {
+    label: "Manager & Staff",
+    href: "/dashboard/staff",
+    icon: Briefcase,
+  },
+  {
+    label: "Agencies & Vendors",
+    href: "/dashboard/vendors",
+    icon: Wrench,
+  },
+  {
     label: "Announcements",
     href: "/dashboard/announcements",
     icon: Megaphone,
-  },
-  {
-    label: "Rules & Regulations",
-    href: "/dashboard/rules",
-    icon: BookOpen,
   },
   {
     label: "Documents & Reports",
@@ -91,6 +112,11 @@ const adminItems = [
     icon: Landmark,
   },
   {
+    label: "Import & Export",
+    href: "/dashboard/admin/import-export",
+    icon: ArrowDownUp,
+  },
+  {
     label: "Flat Mapping Config",
     href: "/dashboard/admin/flats",
     icon: Layers,
@@ -101,7 +127,7 @@ const adminItems = [
     icon: FileText,
   },
   {
-    label: "Society Settings",
+    label: "Society Settings & Backups",
     href: "/dashboard/admin/settings",
     icon: Settings,
   },

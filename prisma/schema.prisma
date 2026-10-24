@@ -845,6 +845,7 @@ model BankAccount {
   updatedAt          DateTime             @updatedAt
 
   reconciliations    BankReconciliation[]
+  statementTransactions BankStatementTransaction[]
 
   @@map("bank_accounts")
 }
@@ -866,11 +867,131 @@ model BankReconciliation {
 
   bankAccount          BankAccount @relation(fields: [bankAccountId], references: [id])
   reconciler           User        @relation(fields: [reconciledById], references: [id])
+  statementTransactions BankStatementTransaction[]
 
   @@index([bankAccountId])
   @@index([periodEnd])
   @@map("bank_reconciliations")
 }
+
+model BankStatementTransaction {
+  id                 String              @id @default(cuid())
+  bankAccountId      String
+  reconciliationId   String?
+  transactionDate    DateTime
+  valueDate          DateTime?
+  description        String
+  referenceNumber    String?
+  debitPaise         Int                 @default(0) // Money out
+  creditPaise        Int                 @default(0) // Money in
+  balancePaise       Int?                // Running statement balance
+  isMatched          Boolean             @default(false)
+  matchedEntityType  String?             // "Payment", "Expense", "IncomeTransaction"
+  matchedEntityId    String?
+  matchedAt          DateTime?
+  notes              String?
+  createdAt          DateTime            @default(now())
+
+  bankAccount        BankAccount         @relation(fields: [bankAccountId], references: [id])
+  reconciliation     BankReconciliation? @relation(fields: [reconciliationId], references: [id])
+
+  @@index([bankAccountId, transactionDate])
+  @@index([isMatched])
+  @@map("bank_statement_transactions")
+}
+
+// ============================================================================
+// COMMITTEE, STAFF & VENDOR DIRECTORY
+// ============================================================================
+
+model CommitteeMember {
+  id               String    @id @default(cuid())
+  name             String
+  designation      String    // "President", "Secretary", "Treasurer", "Committee Member", etc.
+  flatNumber       String?   // Voluntarily provided, e.g. "A-201"
+  phone            String
+  email            String?
+  termStart        DateTime
+  termEnd          DateTime?
+  isActive         Boolean   @default(true)
+  responsibilities String?   @db.Text
+  photoUrl         String?
+  notes            String?   @db.Text // Private committee notes
+  createdById      String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([isActive])
+  @@map("committee_members")
+}
+
+model StaffMember {
+  id               String    @id @default(cuid())
+  name             String
+  category         String    // "Manager", "Security", "Housekeeping", "Technician", "Electrician", "Plumber", "Gardener", "Other"
+  contactNumber    String
+  status           String    @default("ACTIVE") // "ACTIVE", "INACTIVE", "ON_LEAVE"
+  startDate        DateTime  @default(now())
+  endDate          DateTime?
+  shiftSchedule    String?   // e.g. "Morning 8 AM - 4 PM", "Night Shift"
+  responsibilities String?   @db.Text
+  emergencyContact String?
+  salaryPaise      Int?      // In paise (confidential to committee)
+  notes            String?   @db.Text
+  documentUrl      String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([category, status])
+  @@map("staff_members")
+}
+
+model VendorAgency {
+  id                  String    @id @default(cuid())
+  name                String
+  category            String    // "Lift Maintenance", "Security Agency", "Housekeeping", "CCTV & Security", "Plumbing & Electrical", "Fire Safety", "Pest Control", "Water Supply", "Other"
+  contactPerson       String?
+  phone               String
+  email               String?
+  address             String?   @db.Text
+  contractStart       DateTime?
+  contractEnd         DateTime?
+  contractAmountPaise Int?     // In paise
+  paymentTerms        String?   // e.g. "Monthly in arrears", "Quarterly advance"
+  renewalDate         DateTime?
+  serviceFrequency    String?   // e.g. "Monthly", "Quarterly", "Annual", "On-demand"
+  emergencyContact    String?
+  agreementUrl        String?
+  notes               String?   @db.Text
+  isActive            Boolean   @default(true)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@index([category, isActive])
+  @@map("vendor_agencies")
+}
+
+// ============================================================================
+// FINANCIAL CLOSING & PERIOD LOCKS
+// ============================================================================
+
+model FinancialClosing {
+  id                  String    @id @default(cuid())
+  periodMonth         String    @unique // "YYYY-MM" format e.g. "2026-03"
+  openingBalancePaise Int
+  totalIncomePaise    Int
+  totalExpensePaise   Int
+  closingBalancePaise Int
+  isLocked            Boolean   @default(true)
+  lockedAt            DateTime  @default(now())
+  lockedById          String?
+  notes               String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@map("financial_closings")
+}
+
 
 // ============================================================================
 // BILL PENALTIES (CONFIGURABLE LATE-PAYMENT CHARGES)

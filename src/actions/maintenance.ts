@@ -844,3 +844,456 @@ export async function waivePenalty(formData: FormData) {
   }
 }
 
+/**
+ * Section 6: Comprehensive Financial Profile & Month-Wise Statement
+ * Fully reconciles with ledger, preserves resident privacy, and provides
+ * month-by-month accounting across all 12 specified statement columns.
+ */
+export async function getDetailedFinancialStatement(flatId: string, financialYear: string = "ALL") {
+  const session = await auth();
+  if (!session) {
+    return { error: "Authentication required to access financial profile." };
+  }
+
+  // Resident Privacy Check: If RESIDENT role, verify they belong to this flat
+  if (session.user.role === "RESIDENT") {
+    const isResidentOfFlat = await prisma.flatResident.findFirst({
+      where: {
+        flatId,
+        userId: session.user.id,
+        isActive: true,
+      },
+    });
+
+    // Also check if flat has user's email matching owner or tenant
+    const flatRecord = await prisma.flat.findUnique({
+      where: { id: flatId },
+      select: { ownerEmail: true, tenantEmail: true },
+    });
+
+    const emailMatch =
+      flatRecord &&
+      (flatRecord.ownerEmail?.toLowerCase() === session.user.email?.toLowerCase() ||
+        flatRecord.tenantEmail?.toLowerCase() === session.user.email?.toLowerCase());
+
+    if (!isResidentOfFlat && !emailMatch) {
+      return { error: "Access denied. Residents can only view their own flat's financial profile." };
+    }
+  }
+
+  try {
+    const flat = await prisma.flat.findUnique({
+      where: { id: flatId },
+      include: {
+        block: true,
+      },
+    });
+
+    if (!flat) {
+      return { error: "Flat record not found." };
+    }
+
+    // Monthly maintenance rate
+    const currentRate = await prisma.maintenanceRate.findFirst({
+      where: { occupancyType: flat.occupancyStatus, isActive: true },
+      orderBy: { effectiveFrom: "desc" },
+    });
+    const monthlyRatePaise = currentRate?.rateInPaise ?? 300000;
+
+    // Build billing period query based on financial year
+    // FY 2026-27 runs from 2026-04 to 2027-03
+    let periodFilter = {};
+    if (financialYear && financialYear !== "ALL") {
+      const startYear = parseInt(financialYear.split("-")[0]);
+      if (!isNaN(startYear)) {
+        const startPeriod = `${startYear}-04`;
+        const endPeriod = `${startYear + 1}-03`;
+        periodFilter = {
+          billingPeriod: {
+            gte: startPeriod,
+            lte: endPeriod,
+          },
+        };
+      }
+    }
+
+    // Fetch all maintenance bills for this flat
+    const bills = await prisma.maintenanceBill.findMany({
+      where: {
+        flatId,
+        ...periodFilter,
+      },
+      include: {
+        penalties: true,
+        payments: {
+          include: {
+            payment: true,
+          },
+        },
+      },
+      orderBy: { billingPeriod: "asc" },
+    });
+
+    // All payments made by this flat
+    const allPayments = await prisma.payment.findMany({
+      where: {
+        flatId,
+        isReversed: false,
+      },
+      orderBy: { paymentDate: "desc" },
+    });
+
+    // Last payment
+    const lastPayment = allPayments[0] || null;
+
+    // Compute month-wise statement rows
+    let cumulativeOpeningDue = bills[0]?.openingBalance || 0;
+    let totalOpeningArrears = bills[0]?.openingBalance || 0;
+    let totalMaintenanceCharges = 0;
+    let totalOtherCharges = 0;
+    let totalPenalties = 0;
+    let totalPaymentsReceived = 0;
+    let totalAdjustmentsAndWaivers = 0;
+    let totalPrincipalOutstanding = 0;
+    let totalPenaltiesOutstanding = 0;
+
+    let unpaidMonthsCount = 0;
+    let partiallyPaidMonthsCount = 0;
+    let fullyPaidMonthsCount = 0;
+    let oldestOutstandingBill: string | null = null;
+
+    const monthlyStatements = bills.map((bill) => {
+      const activePenalties = (bill.penalties || []).filter((p) => p.status !== "WAIVED" && p.status !== "CANCELLED");
+      const waivedPenalties = (bill.penalties || []).filter((p) => p.status === "WAIVED");
+      const penaltyAmount = activePenalties.reduce((sum, p) => sum + p.amountPaise, 0);
+      const waivedPenaltyAmount = waivedPenalties.reduce((sum, p) => sum + p.waivedAmountPaise, 0);
+
+      const otherCharges = bill.adjustments > 0 ? bill.adjustments : 0;
+      const adjustmentsDeduction = bill.adjustments < 0 ? Math.abs(bill.adjustments) : 0;
+
+      const openingDue = bill.openingBalance;
+      const maintenanceCharge = bill.currentCharge;
+      const totalAmountDue = bill.totalDue;
+      const amountPaid = bill.totalPaid;
+      const outstanding = Math.max(0, totalAmountDue - amountPaid);
+
+      // Principal vs Penalty breakdown
+      const penaltyOutstanding = activePenalties
+        .filter((p) => p.status === "OUTSTANDING")
+        .reduce((sum, p) => sum + (p.amountPaise - p.paidAmountPaise), 0);
+      const principalOutstanding = Math.max(0, outstanding - penaltyOutstanding);
+
+      // Update counters
+      totalMaintenanceCharges += maintenanceCharge;
+      totalOtherCharges += otherCharges;
+      totalPenalties += penaltyAmount;
+      totalPaymentsReceived += amountPaid;
+      totalAdjustmentsAndWaivers += adjustmentsDeduction + waivedPenaltyAmount;
+      totalPrincipalOutstanding += principalOutstanding;
+      totalPenaltiesOutstanding += penaltyOutstanding;
+
+      if (outstanding > 0 && !oldestOutstandingBill) {
+        oldestOutstandingBill = bill.billingPeriod;
+      }
+
+      if (bill.paymentStatus === "PAID") {
+        fullyPaidMonthsCount++;
+      } else if (bill.paymentStatus === "PARTIALLY_PAID") {
+        partiallyPaidMonthsCount++;
+      } else {
+        unpaidMonthsCount++;
+      }
+
+      // Collect payment allocations for this specific bill
+      const paymentDates = bill.payments.map((p) => new Date(p.payment.paymentDate).toLocaleDateString("en-IN")).join(", ") || "-";
+      const paymentMethods = Array.from(new Set(bill.payments.map((p) => p.payment.paymentMethod))).join(", ") || "-";
+      const paymentReferences = bill.payments.map((p) => p.payment.transactionRef || p.payment.receiptNumber).join(", ") || "-";
+
+      return {
+        id: bill.id,
+        billNumber: bill.billNumber,
+        month: bill.billingPeriod,
+        dueDate: bill.dueDate,
+        openingDue,
+        maintenanceCharge,
+        otherCharges,
+        latePenalty: penaltyAmount,
+        waivedPenalty: waivedPenaltyAmount,
+        totalAmountDue,
+        amountPaid,
+        paymentDates,
+        paymentMethods,
+        paymentReferences,
+        outstanding,
+        principalOutstanding,
+        penaltyOutstanding,
+        status: bill.paymentStatus,
+        penalties: bill.penalties || [],
+        paymentAllocations: bill.payments.map((alloc) => ({
+          id: alloc.id,
+          receiptNumber: alloc.payment.receiptNumber,
+          amount: alloc.amount,
+          date: alloc.payment.paymentDate,
+          method: alloc.payment.paymentMethod,
+          ref: alloc.payment.transactionRef,
+        })),
+      };
+    });
+
+    // Grand total due directly reconciles with total principal + penalty outstanding
+    const grandTotalDue = totalPrincipalOutstanding + totalPenaltiesOutstanding;
+
+    // Total payments received in the active financial year
+    const currentFYStart = new Date("2026-04-01T00:00:00Z");
+    const currentFYEnd = new Date("2027-03-31T23:59:59Z");
+    const totalReceivedInFY = allPayments
+      .filter((p) => p.paymentDate >= currentFYStart && p.paymentDate <= currentFYEnd)
+      .reduce((acc, p) => acc + p.amount, 0);
+
+    return {
+      success: true,
+      profile: {
+        flatId: flat.id,
+        flatCode: flat.flatCode,
+        blockName: flat.block.name,
+        flatNumber: flat.flatNumber,
+        floor: flat.floor,
+        occupancyStatus: flat.occupancyStatus,
+        ownerName: flat.ownerName || "Not Registered",
+        ownerPhone: flat.ownerPhone || "-",
+        ownerEmail: flat.ownerEmail || "-",
+        tenantName: flat.tenantName || null,
+        tenantPhone: flat.tenantPhone || null,
+        monthlyRatePaise,
+        outstandingPrincipalPaise: totalPrincipalOutstanding,
+        unpaidPenaltiesPaise: totalPenaltiesOutstanding,
+        totalOutstandingPaise: grandTotalDue,
+        unpaidMonthsCount,
+        partiallyPaidMonthsCount,
+        fullyPaidMonthsCount,
+        lastPaymentDate: lastPayment?.paymentDate || null,
+        lastPaymentMethod: lastPayment?.paymentMethod || null,
+        lastPaymentAmount: lastPayment?.amount || null,
+        lastPaymentReceipt: lastPayment?.receiptNumber || null,
+        oldestOutstandingBill: oldestOutstandingBill || "All cleared",
+        totalReceivedInFYPaise: totalReceivedInFY,
+        selectedFY: financialYear,
+        updatedAt: new Date(),
+      },
+      summary: {
+        totalOpeningArrearsPaise: totalOpeningArrears,
+        totalMaintenanceChargesPaise: totalMaintenanceCharges,
+        totalOtherChargesPaise: totalOtherCharges,
+        totalPenaltiesPaise: totalPenalties,
+        totalPaymentsReceivedPaise: totalPaymentsReceived,
+        totalAdjustmentsAndWaiversPaise: totalAdjustmentsAndWaivers,
+        totalPrincipalOutstandingPaise: totalPrincipalOutstanding,
+        totalPenaltiesOutstandingPaise: totalPenaltiesOutstanding,
+        grandTotalDuePaise: grandTotalDue,
+      },
+      monthlyStatements,
+      paymentHistory: allPayments.map((p) => ({
+        id: p.id,
+        receiptNumber: p.receiptNumber,
+        amount: p.amount,
+        paymentDate: p.paymentDate,
+        paymentMethod: p.paymentMethod,
+        transactionRef: p.transactionRef,
+        isVerified: p.isVerified,
+        notes: p.notes,
+      })),
+    };
+  } catch (error: any) {
+    console.error("Error generating detailed financial statement:", error);
+    return { error: error.message || "Failed to load financial statement." };
+  }
+}
+
+/**
+ * Section 2: Reversing a Mistaken or Duplicate Payment
+ * Strictly creates an immutable audit trail, reverses bill allocation,
+ * and recalculates bill balances without corrupting financial records.
+ */
+export async function reversePayment(formData: FormData) {
+  const session = await auth();
+  if (!session || (session.user.role !== "SUPER_ADMIN" && session.user.role !== "COMMITTEE_MEMBER")) {
+    return { error: "Unauthorized. Committee permissions required to reverse payments." };
+  }
+
+  const paymentId = (formData.get("paymentId") as string)?.trim();
+  const reversalReason = (formData.get("reversalReason") as string)?.trim();
+
+  if (!paymentId) {
+    return { error: "Payment ID is required." };
+  }
+  if (!reversalReason || reversalReason.length < 5) {
+    return { error: "A mandatory written justification (min 5 characters) is required to reverse a financial transaction." };
+  }
+
+  try {
+    const payment = await prisma.payment.findUnique({
+      where: { id: paymentId },
+      include: {
+        allocations: {
+          include: {
+            bill: true,
+          },
+        },
+      },
+    });
+
+    if (!payment) {
+      return { error: "Payment record not found." };
+    }
+
+    if (payment.isReversed) {
+      return { error: "This payment has already been reversed." };
+    }
+
+    // Execute reversal inside a transaction
+    await prisma.$transaction(async (tx) => {
+      // 1. Mark payment as reversed
+      await tx.payment.update({
+        where: { id: paymentId },
+        data: {
+          isReversed: true,
+          reversalReason,
+          reversedBy: session.user.id,
+          reversedAt: new Date(),
+        },
+      });
+
+      // 2. Unallocate amounts from each bill and recalculate closing balances
+      for (const allocation of payment.allocations) {
+        const bill = allocation.bill;
+        const newTotalPaid = Math.max(0, bill.totalPaid - allocation.amount);
+        const newClosingBalance = bill.totalDue - newTotalPaid;
+        const newStatus =
+          newTotalPaid === 0 ? "UNPAID" : newClosingBalance === 0 ? "PAID" : "PARTIALLY_PAID";
+
+        await tx.maintenanceBill.update({
+          where: { id: bill.id },
+          data: {
+            totalPaid: newTotalPaid,
+            closingBalance: newClosingBalance,
+            paymentStatus: newStatus,
+          },
+        });
+      }
+
+      // 3. Create AuditLog entry
+      await tx.auditLog.create({
+        data: {
+          actorId: session.user.id,
+          action: "REVERSE",
+          entityType: "Payment",
+          entityId: payment.id,
+          previousValue: JSON.stringify({
+            receiptNumber: payment.receiptNumber,
+            amount: payment.amount,
+            isReversed: false,
+          }),
+          newValue: JSON.stringify({
+            receiptNumber: payment.receiptNumber,
+            amount: payment.amount,
+            isReversed: true,
+            reversalReason,
+          }),
+          reason: `Payment receipt ${payment.receiptNumber} reversed by ${session.user.name}: ${reversalReason}`,
+        },
+      });
+    });
+
+    revalidatePath("/dashboard/maintenance");
+    revalidatePath("/dashboard/finance");
+    revalidatePath("/dashboard");
+
+    return {
+      success: true,
+      message: `Receipt ${payment.receiptNumber} of ₹${payment.amount / 100} has been reversed. Bill dues restored.`,
+    };
+  } catch (error: any) {
+    console.error("Error reversing payment:", error);
+    return { error: error.message || "Failed to reverse payment." };
+  }
+}
+
+/**
+ * Section 2 & 6: Authorized Financial Adjustment with Mandatory Reason
+ */
+export async function recordBillAdjustment(formData: FormData) {
+  const session = await auth();
+  if (!session || (session.user.role !== "SUPER_ADMIN" && session.user.role !== "COMMITTEE_MEMBER")) {
+    return { error: "Unauthorized. Committee permissions required to record adjustments." };
+  }
+
+  const billId = (formData.get("billId") as string)?.trim();
+  const adjustmentRupees = parseFloat(formData.get("adjustmentRupees") as string);
+  const adjustmentType = (formData.get("adjustmentType") as string) || "CREDIT"; // CREDIT reduces due, DEBIT increases due
+  const reason = (formData.get("reason") as string)?.trim();
+
+  if (!billId) {
+    return { error: "Bill ID is required." };
+  }
+  if (isNaN(adjustmentRupees) || adjustmentRupees <= 0) {
+    return { error: "Please provide a valid positive adjustment amount." };
+  }
+  if (!reason || reason.length < 5) {
+    return { error: "A mandatory written justification (min 5 characters) is required for financial adjustments." };
+  }
+
+  const deltaPaise = Math.round(adjustmentRupees * 100) * (adjustmentType === "CREDIT" ? -1 : 1);
+
+  try {
+    const bill = await prisma.maintenanceBill.findUnique({
+      where: { id: billId },
+      include: { flat: true },
+    });
+
+    if (!bill) {
+      return { error: "Bill record not found." };
+    }
+
+    const previousAdjustments = bill.adjustments;
+    const newAdjustments = previousAdjustments + deltaPaise;
+    const newTotalDue = bill.openingBalance + bill.currentCharge + newAdjustments;
+    const newClosingBalance = Math.max(0, newTotalDue - bill.totalPaid);
+    const newStatus =
+      bill.totalPaid >= newTotalDue ? "PAID" : bill.totalPaid > 0 ? "PARTIALLY_PAID" : "UNPAID";
+
+    await prisma.$transaction(async (tx) => {
+      await tx.maintenanceBill.update({
+        where: { id: billId },
+        data: {
+          adjustments: newAdjustments,
+          totalDue: newTotalDue,
+          closingBalance: newClosingBalance,
+          paymentStatus: newStatus,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: session.user.id,
+          action: "UPDATE",
+          entityType: "MaintenanceBill",
+          entityId: bill.id,
+          previousValue: JSON.stringify({ adjustments: previousAdjustments, totalDue: bill.totalDue }),
+          newValue: JSON.stringify({ adjustments: newAdjustments, totalDue: newTotalDue }),
+          reason: `Adjustment (${adjustmentType} of ₹${adjustmentRupees}) by ${session.user.name}: ${reason}`,
+        },
+      });
+    });
+
+    revalidatePath("/dashboard/maintenance");
+    return {
+      success: true,
+      message: `Adjustment of ₹${adjustmentRupees} (${adjustmentType}) recorded on bill ${bill.billNumber}.`,
+    };
+  } catch (error: any) {
+    console.error("Error recording bill adjustment:", error);
+    return { error: error.message || "Failed to record adjustment." };
+  }
+}
+
+

@@ -6,6 +6,7 @@ import {
   getBankReconciliationSummary,
   recordBankReconciliation,
   createBankAccount,
+  addBankStatementTransaction,
 } from "@/actions/bank";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import {
@@ -20,6 +21,9 @@ import {
   Wallet,
   ArrowRight,
   History,
+  Coins,
+  Receipt,
+  FileSpreadsheet,
 } from "lucide-react";
 
 export default function BankReconciliationPage() {
@@ -32,6 +36,7 @@ export default function BankReconciliationPage() {
   // Modals
   const [showReconcileModal, setShowReconcileModal] = useState(false);
   const [showAddAccountModal, setShowAddAccountModal] = useState(false);
+  const [showAddTxModal, setShowAddTxModal] = useState(false);
 
   // Transitions
   const [isPending, startTransition] = useTransition();
@@ -104,8 +109,34 @@ export default function BankReconciliationPage() {
     });
   };
 
-  const differencePaise = summary?.differencePaise ?? 0;
+  const handleAddTxSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const formData = new FormData(e.currentTarget);
+    formData.set("bankAccountId", selectedAccountId);
+
+    startTransition(async () => {
+      setMessage(null);
+      const res = await addBankStatementTransaction(formData);
+      if (res.error) {
+        setMessage({ type: "error", text: res.error });
+      } else {
+        setMessage({ type: "success", text: res.message || "Statement entry recorded." });
+        setShowAddTxModal(false);
+        await loadData(selectedAccountId);
+      }
+    });
+  };
+
+  // Reconciled balance calculations from new repaired action
+  const bookBalancePaise = summary?.ledger?.closingBookBalancePaise ?? summary?.ledgerBalancePaise ?? 0;
+  const statementBalancePaise = summary?.reconciliation?.statementBalancePaise ?? summary?.statementBalancePaise ?? 0;
+  const differencePaise = summary?.reconciliation?.differencePaise ?? summary?.differencePaise ?? 0;
   const isBalanced = differencePaise === 0;
+
+  const totalBankCreditsPaise = summary?.ledger?.totalBankCreditsPaise ?? 0;
+  const totalBankDebitsPaise = summary?.ledger?.totalBankDebitsPaise ?? 0;
+  const cashInHandBalancePaise = summary?.cash?.cashInHandBalancePaise ?? 0;
+  const pendingLiabilitiesPaise = summary?.liabilities?.pendingExpensesPaise ?? 0;
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
@@ -194,34 +225,41 @@ export default function BankReconciliationPage() {
         </div>
       )}
 
-      {/* Primary KPI Reconciliation Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-        {/* Card 1: Society General Ledger */}
+      {/* Primary KPI Reconciliation Cards (Section 8 D requirements) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        {/* Card 1: Society Bank Book Balance */}
         <div className="bg-card rounded-2xl border border-border p-5 shadow-sm space-y-2">
           <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-xs font-semibold uppercase tracking-wider">Society General Ledger</span>
-            <Scale className="w-5 h-5 text-blue-500" />
+            <span className="text-xs font-semibold uppercase tracking-wider">Bank Book Balance</span>
+            <Scale className="w-4 h-4 text-primary" />
           </div>
-          <div className="text-3xl font-extrabold text-foreground">
-            {summary ? formatCurrency(summary.ledgerBalancePaise) : "₹0"}
+          <div className="text-2xl font-black text-foreground">
+            {formatCurrency(bookBalancePaise)}
           </div>
-          <p className="text-xs text-muted-foreground">
-            Cumulative net income from maintenance collections, donations, and approved expenses.
-          </p>
+          <div className="text-[11px] text-muted-foreground pt-1 border-t border-border/60 space-y-0.5">
+            <p className="flex justify-between">
+              <span>Credits (Inflow):</span>
+              <strong className="text-emerald-600 dark:text-emerald-400">+{formatCurrency(totalBankCreditsPaise)}</strong>
+            </p>
+            <p className="flex justify-between">
+              <span>Debits (Outflow):</span>
+              <strong className="text-red-600 dark:text-red-400">-{formatCurrency(totalBankDebitsPaise)}</strong>
+            </p>
+          </div>
         </div>
 
         {/* Card 2: Verified Bank Statement */}
         <div className="bg-card rounded-2xl border border-border p-5 shadow-sm space-y-2">
           <div className="flex items-center justify-between text-muted-foreground">
             <span className="text-xs font-semibold uppercase tracking-wider">Bank Statement Balance</span>
-            <Landmark className="w-5 h-5 text-emerald-500" />
+            <Landmark className="w-4 h-4 text-emerald-500" />
           </div>
-          <div className="text-3xl font-extrabold text-emerald-600 dark:text-emerald-400">
-            {summary ? formatCurrency(summary.statementBalancePaise) : "₹0"}
+          <div className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
+            {formatCurrency(statementBalancePaise)}
           </div>
-          <p className="text-xs text-muted-foreground">
-            {summary?.lastStatementDate
-              ? `As of verified statement on ${formatDate(summary.lastStatementDate)}`
+          <p className="text-[11px] text-muted-foreground pt-1 border-t border-border/60">
+            {summary?.reconciliation?.lastReconciliationDate || summary?.lastStatementDate
+              ? `Verified: ${formatDate(summary?.reconciliation?.lastReconciliationDate || summary?.lastStatementDate)}`
               : "No statement recorded yet"}
           </p>
         </div>
@@ -239,27 +277,126 @@ export default function BankReconciliationPage() {
               Reconciliation Variance
             </span>
             {isBalanced ? (
-              <CheckCircle2 className="w-5 h-5 text-emerald-500" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-500" />
             ) : (
-              <AlertTriangle className="w-5 h-5 text-amber-500" />
+              <AlertTriangle className="w-4 h-4 text-amber-500" />
             )}
           </div>
           <div
-            className={`text-3xl font-extrabold ${
+            className={`text-2xl font-black ${
               isBalanced
                 ? "text-emerald-600 dark:text-emerald-400"
                 : "text-amber-600 dark:text-amber-400"
             }`}
           >
-            {summary ? formatCurrency(Math.abs(summary.differencePaise)) : "₹0"}
+            {formatCurrency(Math.abs(differencePaise))}
           </div>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-[11px] text-muted-foreground pt-1 border-t border-border/60">
             {isBalanced
-              ? "Statement matches General Ledger perfectly (100% reconciled)."
-              : summary?.differencePaise > 0
-              ? "Bank statement exceeds recorded society ledger."
-              : "Society ledger exceeds recorded bank statement balance."}
+              ? "100% Reconciled (No variance)"
+              : differencePaise > 0
+              ? "Bank statement exceeds book balance"
+              : "Book balance exceeds bank statement"}
           </p>
+        </div>
+
+        {/* Card 4: Cash in Hand (Displayed Separately - Section 8 D) */}
+        <div className="bg-card rounded-2xl border border-border p-5 shadow-sm space-y-2">
+          <div className="flex items-center justify-between text-muted-foreground">
+            <span className="text-xs font-semibold uppercase tracking-wider">Cash in Hand</span>
+            <Coins className="w-4 h-4 text-amber-500" />
+          </div>
+          <div className="text-2xl font-black text-amber-600 dark:text-amber-400">
+            {formatCurrency(cashInHandBalancePaise)}
+          </div>
+          <p className="text-[11px] text-muted-foreground pt-1 border-t border-border/60">
+            Physical cash balance (Strictly segregated from bank accounts)
+          </p>
+        </div>
+
+        {/* Card 5: Pending Liabilities (Displayed Separately - Section 8 D) */}
+        <div className="bg-card rounded-2xl border border-border p-5 shadow-sm space-y-2">
+          <div className="flex items-center justify-between text-muted-foreground">
+            <span className="text-xs font-semibold uppercase tracking-wider">Pending Liabilities</span>
+            <Receipt className="w-4 h-4 text-red-500" />
+          </div>
+          <div className="text-2xl font-black text-red-600 dark:text-red-400">
+            {formatCurrency(pendingLiabilitiesPaise)}
+          </div>
+          <p className="text-[11px] text-muted-foreground pt-1 border-t border-border/60">
+            {summary?.liabilities?.pendingCount ?? 0} unapproved expenses awaiting committee review
+          </p>
+        </div>
+      </div>
+
+      {/* Bank Statement Transactions Ledger (Section 8 B) */}
+      <div className="bg-card rounded-2xl border border-border shadow-sm p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <FileSpreadsheet className="w-5 h-5 text-primary" />
+            <div>
+              <h2 className="text-base font-bold text-foreground">Bank Statement Transactions Ledger</h2>
+              <p className="text-xs text-muted-foreground">
+                Imported and recorded statement transactions for account matching.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => setShowAddTxModal(true)}
+            className="btn btn-outline py-1.5 px-3 text-xs flex items-center gap-1.5 self-start sm:self-auto"
+          >
+            <PlusCircle className="w-3.5 h-3.5" />
+            <span>Add Statement Entry</span>
+          </button>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-muted/50 border-b border-border uppercase font-semibold text-muted-foreground">
+              <tr>
+                <th className="px-4 py-2.5">Date</th>
+                <th className="px-4 py-2.5">Description</th>
+                <th className="px-4 py-2.5">Reference #</th>
+                <th className="px-4 py-2.5 text-right">Debit (Out)</th>
+                <th className="px-4 py-2.5 text-right">Credit (In)</th>
+                <th className="px-4 py-2.5">Match Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {summary?.statementTransactions && summary.statementTransactions.length > 0 ? (
+                summary.statementTransactions.map((tx: any) => (
+                  <tr key={tx.id} className="hover:bg-muted/30">
+                    <td className="px-4 py-2.5 font-medium whitespace-nowrap">{formatDate(tx.transactionDate)}</td>
+                    <td className="px-4 py-2.5">{tx.description}</td>
+                    <td className="px-4 py-2.5 font-mono text-muted-foreground">{tx.referenceNumber || "-"}</td>
+                    <td className="px-4 py-2.5 text-right font-semibold text-red-600 dark:text-red-400">
+                      {tx.debitPaise > 0 ? formatCurrency(tx.debitPaise) : "-"}
+                    </td>
+                    <td className="px-4 py-2.5 text-right font-semibold text-emerald-600 dark:text-emerald-400">
+                      {tx.creditPaise > 0 ? formatCurrency(tx.creditPaise) : "-"}
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                          tx.isMatched
+                            ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                            : "bg-muted text-muted-foreground"
+                        }`}
+                      >
+                        {tx.isMatched ? "MATCHED" : "UNMATCHED"}
+                      </span>
+                    </td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={6} className="text-center py-8 text-muted-foreground italic">
+                    No bank statement entries recorded yet. Use &ldquo;Add Statement Entry&rdquo; to input statement lines.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -571,6 +708,114 @@ export default function BankReconciliationPage() {
                   className="px-5 py-2 text-sm font-semibold rounded-lg bg-primary text-primary-foreground hover:bg-primary/90"
                 >
                   {isPending ? "Creating..." : "Add Bank Account"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Add Statement Entry */}
+      {showAddTxModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-card rounded-2xl border border-border shadow-2xl max-w-lg w-full p-6 space-y-5 animate-in fade-in zoom-in-95">
+            <div className="flex items-center justify-between border-b border-border pb-3">
+              <div className="flex items-center gap-2">
+                <PlusCircle className="w-5 h-5 text-primary" />
+                <h3 className="text-lg font-bold text-foreground">Add Bank Statement Entry</h3>
+              </div>
+              <button
+                onClick={() => setShowAddTxModal(false)}
+                className="text-muted-foreground hover:text-foreground text-sm font-semibold"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleAddTxSubmit} className="space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold uppercase text-muted-foreground mb-1">
+                    Transaction Date <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    name="transactionDate"
+                    defaultValue={new Date().toISOString().split("T")[0]}
+                    required
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-border bg-background"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase text-muted-foreground mb-1">
+                    Type <span className="text-red-500">*</span>
+                  </label>
+                  <select
+                    name="type"
+                    defaultValue="CREDIT"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-border bg-background"
+                  >
+                    <option value="CREDIT">Credit (Money In / Deposit)</option>
+                    <option value="DEBIT">Debit (Money Out / Withdrawal)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase text-muted-foreground mb-1">
+                  Amount (in ₹) <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  name="amountRupees"
+                  placeholder="e.g. 3000.00"
+                  required
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-border bg-background"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase text-muted-foreground mb-1">
+                  Description / Narration <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  name="description"
+                  placeholder="e.g. UPI/P2A/382910/Maint Flat A-101"
+                  required
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-border bg-background"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase text-muted-foreground mb-1">
+                  Reference / Cheque Number
+                </label>
+                <input
+                  type="text"
+                  name="referenceNumber"
+                  placeholder="e.g. UPI39201920 / CHQ00123"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-border bg-background font-mono"
+                />
+              </div>
+
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAddTxModal(false)}
+                  className="px-4 py-2 text-sm rounded-lg border border-border hover:bg-muted"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isPending}
+                  className="px-5 py-2 text-sm font-semibold rounded-lg bg-primary text-primary-foreground hover:bg-primary/90"
+                >
+                  {isPending ? "Recording..." : "Record Entry"}
                 </button>
               </div>
             </form>

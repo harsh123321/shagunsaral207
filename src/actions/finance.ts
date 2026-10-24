@@ -18,7 +18,11 @@ export async function recordExpense(formData: FormData) {
   }
 
   const categoryId = formData.get("categoryId") as string;
-  const fundId = formData.get("fundId") as string;
+  let fundId = formData.get("fundId") as string;
+  if (!fundId) {
+    const defaultFund = await prisma.fund.findFirst({ where: { isActive: true } });
+    fundId = defaultFund?.id || "";
+  }
   const amountRupees = parseFloat(formData.get("amount") as string);
   const vendorName = formData.get("vendorName") as string;
   const description = formData.get("description") as string;

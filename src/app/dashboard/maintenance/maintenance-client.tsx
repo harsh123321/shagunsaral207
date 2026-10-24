@@ -8,7 +8,10 @@ import {
   updateMaintenanceRate,
   getFlatPaymentPrefill,
   getFlatFinancialProfile,
+  getDetailedFinancialStatement,
   waivePenalty,
+  reversePayment,
+  recordBillAdjustment,
 } from "@/actions/maintenance";
 import {
   CreditCard,
@@ -102,6 +105,27 @@ export default function MaintenanceClient({
   // Form submission feedback
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formMessage, setFormMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+  // Section 6: Comprehensive Financial Statement State
+  const [showStatementModal, setShowStatementModal] = useState(false);
+  const [statementLoading, setStatementLoading] = useState(false);
+  const [statementData, setStatementData] = useState<any | null>(null);
+  const [statementFY, setStatementFY] = useState<string>("ALL");
+  const [statementFlatId, setStatementFlatId] = useState<string>("");
+
+  // Section 2: Payment Reversal State
+  const [showReversePaymentModal, setShowReversePaymentModal] = useState(false);
+  const [paymentToReverse, setPaymentToReverse] = useState<any | null>(null);
+  const [reversalReason, setReversalReason] = useState("");
+  const [isReversing, setIsReversing] = useState(false);
+
+  // Section 2 & 6: Bill Adjustment State
+  const [showAdjustmentModal, setShowAdjustmentModal] = useState(false);
+  const [billToAdjust, setBillToAdjust] = useState<any | null>(null);
+  const [adjustmentType, setAdjustmentType] = useState<"CREDIT" | "DEBIT">("CREDIT");
+  const [adjustmentAmount, setAdjustmentAmount] = useState<string>("");
+  const [adjustmentReason, setAdjustmentReason] = useState<string>("");
+  const [isAdjusting, setIsAdjusting] = useState(false);
 
   const isAdmin = userRole === "SUPER_ADMIN" || userRole === "COMMITTEE_MEMBER";
   const isSuperAdmin = userRole === "SUPER_ADMIN";
@@ -342,6 +366,97 @@ export default function MaintenanceClient({
     }
   }
 
+  // Section 6: Open Detailed Financial Profile & Statement
+  async function handleOpenStatement(flatId: string, fy: string = "ALL") {
+    setStatementFlatId(flatId);
+    setStatementFY(fy);
+    setStatementLoading(true);
+    setShowStatementModal(true);
+    const res = await getDetailedFinancialStatement(flatId, fy);
+    setStatementLoading(false);
+    if (res.error) {
+      alert(res.error);
+    } else {
+      setStatementData(res);
+    }
+  }
+
+  async function handleStatementFYChange(newFY: string) {
+    if (!statementFlatId) return;
+    setStatementFY(newFY);
+    setStatementLoading(true);
+    const res = await getDetailedFinancialStatement(statementFlatId, newFY);
+    setStatementLoading(false);
+    if (res.error) {
+      alert(res.error);
+    } else {
+      setStatementData(res);
+    }
+  }
+
+  // Section 2: Reversing a Mistaken Payment
+  async function handleExecutePaymentReversal(e: React.FormEvent) {
+    e.preventDefault();
+    if (!paymentToReverse || !reversalReason.trim() || reversalReason.trim().length < 5) {
+      alert("A mandatory written justification (minimum 5 characters) is required to reverse a payment.");
+      return;
+    }
+    setIsReversing(true);
+    const formData = new FormData();
+    formData.append("paymentId", paymentToReverse.id);
+    formData.append("reversalReason", reversalReason.trim());
+
+    const res = await reversePayment(formData);
+    setIsReversing(false);
+    if (res.error) {
+      alert(res.error);
+    } else {
+      alert(res.message);
+      setShowReversePaymentModal(false);
+      setPaymentToReverse(null);
+      setReversalReason("");
+      if (statementFlatId) {
+        handleOpenStatement(statementFlatId, statementFY);
+      }
+    }
+  }
+
+  // Section 2 & 6: Authorized Adjustment
+  async function handleExecuteAdjustment(e: React.FormEvent) {
+    e.preventDefault();
+    if (
+      !billToAdjust ||
+      !adjustmentAmount ||
+      parseFloat(adjustmentAmount) <= 0 ||
+      !adjustmentReason.trim() ||
+      adjustmentReason.trim().length < 5
+    ) {
+      alert("Valid amount and mandatory written justification (min 5 chars) required.");
+      return;
+    }
+    setIsAdjusting(true);
+    const formData = new FormData();
+    formData.append("billId", billToAdjust.id);
+    formData.append("adjustmentRupees", adjustmentAmount);
+    formData.append("adjustmentType", adjustmentType);
+    formData.append("reason", adjustmentReason.trim());
+
+    const res = await recordBillAdjustment(formData);
+    setIsAdjusting(false);
+    if (res.error) {
+      alert(res.error);
+    } else {
+      alert(res.message);
+      setShowAdjustmentModal(false);
+      setBillToAdjust(null);
+      setAdjustmentAmount("");
+      setAdjustmentReason("");
+      if (statementFlatId) {
+        handleOpenStatement(statementFlatId, statementFY);
+      }
+    }
+  }
+
   // Submit Payment Action
   async function handleExecutePayment() {
     setIsSubmitting(true);
@@ -552,12 +667,12 @@ export default function MaintenanceClient({
           <p className="text-xs text-surface-400 mt-1">Within {graceDays > 0 ? `${graceDays}-day grace period` : "due period"}</p>
         </div>
 
-        <div className="card p-5 border-l-4 border-l-red-500">
+        <div className="card p-5 border-l-4 border-l-indigo-600 bg-white dark:bg-[#111827]">
           <div className="flex items-center justify-between mb-1">
             <span className="text-xs font-semibold text-surface-500 dark:text-surface-400 uppercase tracking-wider">
-              Outstanding Dues &amp; Arrears
+              Financial Profile &amp; Arrears
             </span>
-            <AlertTriangle className="w-4 h-4 text-red-500" />
+            <AlertTriangle className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
           </div>
           <p className="text-2xl font-extrabold text-red-600 dark:text-red-400">
             {formatCurrency(summaryMetrics.totalOutstandingPaise)}
@@ -574,6 +689,16 @@ export default function MaintenanceClient({
             <p className="text-red-500 font-medium">
               {summaryMetrics.overdueCount} Overdue Flats &middot; {summaryMetrics.unpaidCount} Unpaid
             </p>
+          </div>
+          <div className="mt-3 pt-3 border-t border-surface-100 dark:border-surface-800 flex items-center justify-between">
+            <span className="text-[11px] text-surface-400">Comprehensive Statement</span>
+            <button
+              type="button"
+              onClick={() => handleOpenStatement(flats[0]?.id || "")}
+              className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"
+            >
+              View Financial Details &rarr;
+            </button>
           </div>
         </div>
       </div>
@@ -841,6 +966,13 @@ export default function MaintenanceClient({
                                 title="View History & Bills"
                               >
                                 <Eye className="w-4 h-4" />
+                              </button>
+                              <button
+                                onClick={() => handleOpenStatement(entry.flatId)}
+                                className="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:text-indigo-900 dark:hover:text-white p-1 rounded hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
+                                title="View Comprehensive Financial Profile & Statement"
+                              >
+                                <FileText className="w-4 h-4" />
                               </button>
                             </div>
                           </td>
@@ -1657,6 +1789,526 @@ export default function MaintenanceClient({
                   className="btn btn-primary text-xs"
                 >
                   {isSubmitting ? "Recording Waiver..." : "Confirm Penalty Waiver"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 6: COMPREHENSIVE FINANCIAL PROFILE & MONTH-WISE STATEMENT DIALOG */}
+      {showStatementModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4 sm:p-6 overflow-y-auto">
+          <div className="card max-w-6xl w-full max-h-[92vh] overflow-y-auto p-6 sm:p-8 animate-scaleIn bg-white dark:bg-[#111827] border border-surface-200 dark:border-surface-700 shadow-2xl">
+            {/* Modal Header */}
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-surface-200 dark:border-surface-700">
+              <div>
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                    <FileText className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-xl font-black text-surface-900 dark:text-white">
+                      Flat Financial Profile &amp; Monthly Statement
+                    </h3>
+                    <p className="text-xs text-surface-500 dark:text-surface-400">
+                      Reconciled month-by-month accounting ledger, payment history, and overdue status.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3">
+                {/* Flat Switcher Dropdown (for Committee) */}
+                {isAdmin && (
+                  <select
+                    value={statementFlatId}
+                    onChange={(e) => handleOpenStatement(e.target.value, statementFY)}
+                    className="input py-1.5 px-3 text-xs font-semibold"
+                  >
+                    {flats.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        Flat {f.flatCode} ({f.block?.name || ""})
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {/* Financial Year Filter */}
+                <select
+                  value={statementFY}
+                  onChange={(e) => handleStatementFYChange(e.target.value)}
+                  className="input py-1.5 px-3 text-xs font-semibold bg-surface-50 dark:bg-surface-800"
+                >
+                  <option value="ALL">All Periods (Complete History)</option>
+                  <option value="2026-27">FY 2026-27</option>
+                  <option value="2025-26">FY 2025-26</option>
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="btn btn-outline py-1.5 px-3 text-xs flex items-center gap-1.5"
+                  title="Print official statement"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Print</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowStatementModal(false)}
+                  className="p-1.5 rounded-lg text-surface-400 hover:text-surface-700 dark:hover:text-surface-200 hover:bg-surface-100 dark:hover:bg-surface-800"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {statementLoading ? (
+              <div className="py-32 text-center text-surface-400">
+                <div className="inline-block animate-spin rounded-full h-8 w-8 border-4 border-indigo-500 border-t-transparent mb-3" />
+                <p className="text-sm font-medium">Loading reconciled statement &amp; financial ledger...</p>
+              </div>
+            ) : statementData?.profile ? (
+              <div className="space-y-6 pt-5">
+                {/* 1. Flat Header Profile Banner */}
+                <div className="p-4 rounded-xl bg-surface-50 dark:bg-surface-800/60 border border-surface-200 dark:border-surface-700 flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-4">
+                    <div className="w-12 h-12 bg-primary-600 rounded-xl flex items-center justify-center text-white font-bold text-lg shadow-sm">
+                      {statementData.profile.flatCode}
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-base text-surface-900 dark:text-white">
+                          Block {statementData.profile.blockName} &middot; Flat {statementData.profile.flatNumber}
+                        </span>
+                        <span className="badge badge-neutral text-xs">
+                          {statementData.profile.occupancyStatus.replace("_", " ")}
+                        </span>
+                      </div>
+                      <p className="text-xs text-surface-500 dark:text-surface-400 mt-0.5">
+                        Owner: <strong className="text-surface-800 dark:text-surface-200">{statementData.profile.ownerName}</strong> &middot; Phone: {statementData.profile.ownerPhone}
+                        {statementData.profile.tenantName && (
+                          <span className="ml-2">
+                            | Tenant: <strong>{statementData.profile.tenantName}</strong> ({statementData.profile.tenantPhone})
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="text-right">
+                    <span className="text-xs text-surface-500 block">Applicable Maintenance Rate</span>
+                    <span className="text-base font-extrabold text-surface-900 dark:text-white">
+                      {formatCurrency(statementData.profile.monthlyRatePaise)} / month
+                    </span>
+                  </div>
+                </div>
+
+                {/* 2. Key KPI Badges Grid (Section 6 specifications) */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                  <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50">
+                    <span className="text-[10px] uppercase font-bold text-red-600 dark:text-red-400 block">Total Outstanding</span>
+                    <p className="text-lg font-black text-red-700 dark:text-red-300">
+                      {formatCurrency(statementData.profile.totalOutstandingPaise)}
+                    </p>
+                  </div>
+
+                  <div className="p-3 rounded-lg bg-surface-50 dark:bg-surface-800 border border-surface-200 dark:border-surface-700">
+                    <span className="text-[10px] uppercase font-bold text-surface-500 block">Principal Due</span>
+                    <p className="text-lg font-bold text-surface-800 dark:text-surface-200">
+                      {formatCurrency(statementData.profile.outstandingPrincipalPaise)}
+                    </p>
+                  </div>
+
+                  <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50">
+                    <span className="text-[10px] uppercase font-bold text-amber-600 dark:text-amber-400 block">Unpaid Penalties</span>
+                    <p className="text-lg font-bold text-amber-700 dark:text-amber-300">
+                      {formatCurrency(statementData.profile.unpaidPenaltiesPaise)}
+                    </p>
+                  </div>
+
+                  <div className="p-3 rounded-lg bg-surface-50 dark:bg-surface-800 border border-surface-200 dark:border-surface-700">
+                    <span className="text-[10px] uppercase font-bold text-surface-500 block">Bill Status Breakdown</span>
+                    <p className="text-xs font-semibold text-surface-700 dark:text-surface-300 mt-1">
+                      <span className="text-red-600 font-bold">{statementData.profile.unpaidMonthsCount} Unpaid</span> &middot;{" "}
+                      <span className="text-amber-600 font-bold">{statementData.profile.partiallyPaidMonthsCount} Part</span> &middot;{" "}
+                      <span className="text-accent-600 font-bold">{statementData.profile.fullyPaidMonthsCount} Paid</span>
+                    </p>
+                  </div>
+
+                  <div className="p-3 rounded-lg bg-surface-50 dark:bg-surface-800 border border-surface-200 dark:border-surface-700">
+                    <span className="text-[10px] uppercase font-bold text-surface-500 block">Last Payment</span>
+                    <p className="text-xs font-semibold text-surface-800 dark:text-surface-200 mt-1">
+                      {statementData.profile.lastPaymentDate
+                        ? `${new Date(statementData.profile.lastPaymentDate).toLocaleDateString("en-IN")} (${formatCurrency(statementData.profile.lastPaymentAmount)})`
+                        : "No record"}
+                    </p>
+                  </div>
+
+                  <div className="p-3 rounded-lg bg-accent-50 dark:bg-accent-950/30 border border-accent-200 dark:border-accent-900/50">
+                    <span className="text-[10px] uppercase font-bold text-accent-700 dark:text-accent-400 block">Total Received (FY)</span>
+                    <p className="text-lg font-black text-accent-700 dark:text-accent-400">
+                      {formatCurrency(statementData.profile.totalReceivedInFYPaise)}
+                    </p>
+                  </div>
+                </div>
+
+                {/* 3. Detailed Month-Wise Accounting Statement Table (12 Columns) */}
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <h4 className="font-bold text-surface-900 dark:text-white text-sm">
+                      Month-Wise Billing &amp; Payment Statement ({statementData.monthlyStatements.length} Months)
+                    </h4>
+                    <span className="text-xs text-surface-500">
+                      Oldest outstanding: <strong>{statementData.profile.oldestOutstandingBill}</strong>
+                    </span>
+                  </div>
+
+                  <div className="overflow-x-auto border border-surface-200 dark:border-surface-700 rounded-xl">
+                    <table className="data-table text-xs">
+                      <thead>
+                        <tr>
+                          <th>Month</th>
+                          <th>Opening Due</th>
+                          <th>Maintenance</th>
+                          <th>Other Charges</th>
+                          <th>Late Penalty</th>
+                          <th>Total Amount Due</th>
+                          <th>Amount Paid</th>
+                          <th>Payment Date</th>
+                          <th>Method</th>
+                          <th>Reference</th>
+                          <th>Outstanding</th>
+                          <th>Status</th>
+                          {isAdmin && <th>Actions</th>}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {statementData.monthlyStatements.length > 0 ? (
+                          statementData.monthlyStatements.map((row: any) => (
+                            <tr key={row.id}>
+                              <td className="font-bold text-surface-900 dark:text-white whitespace-nowrap">
+                                {row.month}
+                              </td>
+                              <td className="text-surface-600 dark:text-surface-400">
+                                {formatCurrency(row.openingDue)}
+                              </td>
+                              <td>{formatCurrency(row.maintenanceCharge)}</td>
+                              <td>{row.otherCharges > 0 ? formatCurrency(row.otherCharges) : "-"}</td>
+                              <td>
+                                {row.latePenalty > 0 ? (
+                                  <span className="font-bold text-amber-600 dark:text-amber-400">
+                                    {formatCurrency(row.latePenalty)}
+                                  </span>
+                                ) : (
+                                  "-"
+                                )}
+                              </td>
+                              <td className="font-extrabold text-surface-900 dark:text-white">
+                                {formatCurrency(row.totalAmountDue)}
+                              </td>
+                              <td className="text-accent-600 font-semibold">
+                                {formatCurrency(row.amountPaid)}
+                              </td>
+                              <td className="text-surface-500 whitespace-nowrap">{row.paymentDates}</td>
+                              <td className="text-surface-500 whitespace-nowrap">{row.paymentMethods}</td>
+                              <td className="font-mono text-[11px] text-surface-600 dark:text-surface-400">
+                                {row.paymentReferences}
+                              </td>
+                              <td className="font-bold text-red-600 dark:text-red-400">
+                                {formatCurrency(row.outstanding)}
+                              </td>
+                              <td>
+                                <span
+                                  className={`badge text-[10px] ${
+                                    row.status === "PAID"
+                                      ? "badge-success"
+                                      : row.status === "PARTIALLY_PAID"
+                                      ? "badge-warning"
+                                      : "badge-danger"
+                                  }`}
+                                >
+                                  {row.status}
+                                </span>
+                              </td>
+                              {isAdmin && (
+                                <td className="whitespace-nowrap">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setBillToAdjust(row);
+                                      setAdjustmentAmount("");
+                                      setAdjustmentReason("");
+                                      setShowAdjustmentModal(true);
+                                    }}
+                                    className="text-[11px] font-semibold text-primary-600 dark:text-primary-400 hover:underline"
+                                    title="Record Adjustment with reason"
+                                  >
+                                    Adjust
+                                  </button>
+                                </td>
+                              )}
+                            </tr>
+                          ))
+                        ) : (
+                          <tr>
+                            <td colSpan={isAdmin ? 13 : 12} className="text-center py-8 text-surface-400 italic">
+                              No billing records found for the selected period.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* 4. Bottom Reconciliation Summary (Section 6 Requirements) */}
+                <div className="p-5 rounded-xl bg-surface-50 dark:bg-surface-800/80 border border-surface-200 dark:border-surface-700">
+                  <h4 className="font-bold text-surface-900 dark:text-white text-xs uppercase tracking-wider mb-3">
+                    Reconciliation Ledger Summary
+                  </h4>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-3 text-xs">
+                    <div>
+                      <span className="text-surface-500 block">Total Opening Arrears:</span>
+                      <span className="font-semibold">{formatCurrency(statementData.summary.totalOpeningArrearsPaise)}</span>
+                    </div>
+                    <div>
+                      <span className="text-surface-500 block">Total Maintenance Charges:</span>
+                      <span className="font-semibold">{formatCurrency(statementData.summary.totalMaintenanceChargesPaise)}</span>
+                    </div>
+                    <div>
+                      <span className="text-surface-500 block">Total Other Approved Charges:</span>
+                      <span className="font-semibold">{formatCurrency(statementData.summary.totalOtherChargesPaise)}</span>
+                    </div>
+                    <div>
+                      <span className="text-surface-500 block">Total Penalties Assessed:</span>
+                      <span className="font-semibold text-amber-600">{formatCurrency(statementData.summary.totalPenaltiesPaise)}</span>
+                    </div>
+                    <div>
+                      <span className="text-surface-500 block">Total Payments Received:</span>
+                      <span className="font-semibold text-accent-600">{formatCurrency(statementData.summary.totalPaymentsReceivedPaise)}</span>
+                    </div>
+                    <div>
+                      <span className="text-surface-500 block">Total Adjustments &amp; Waivers:</span>
+                      <span className="font-semibold">{formatCurrency(statementData.summary.totalAdjustmentsAndWaiversPaise)}</span>
+                    </div>
+                    <div>
+                      <span className="text-surface-500 block">Total Principal Outstanding:</span>
+                      <span className="font-semibold">{formatCurrency(statementData.summary.totalPrincipalOutstandingPaise)}</span>
+                    </div>
+                    <div>
+                      <span className="text-surface-500 block">Total Penalties Outstanding:</span>
+                      <span className="font-semibold text-amber-600">{formatCurrency(statementData.summary.totalPenaltiesOutstandingPaise)}</span>
+                    </div>
+                    <div className="col-span-2 p-3 bg-red-50 dark:bg-red-950/40 rounded-lg border border-red-200 dark:border-red-900/50">
+                      <span className="text-red-700 dark:text-red-300 font-bold block uppercase text-[10px]">
+                        Grand Total Due (Reconciled):
+                      </span>
+                      <span className="text-xl font-black text-red-600 dark:text-red-400">
+                        {formatCurrency(statementData.summary.grandTotalDuePaise)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 5. Complete Transaction History & Reversals */}
+                <div>
+                  <h4 className="font-bold text-surface-900 dark:text-white text-sm mb-2">
+                    Payment Receipts &amp; Ledger Transactions
+                  </h4>
+                  {statementData.paymentHistory.length > 0 ? (
+                    <div className="space-y-2">
+                      {statementData.paymentHistory.map((p: any) => (
+                        <div
+                          key={p.id}
+                          className="p-3 border border-surface-200 dark:border-surface-700 rounded-lg flex items-center justify-between text-xs bg-white dark:bg-[#111827]"
+                        >
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono font-bold text-primary-700 dark:text-primary-400">
+                                {p.receiptNumber}
+                              </span>
+                              <span className="badge badge-success text-[10px]">VERIFIED</span>
+                            </div>
+                            <p className="text-surface-500 text-[11px] mt-0.5">
+                              {new Date(p.paymentDate).toLocaleDateString("en-IN")} &middot; Mode: {p.paymentMethod}
+                              {p.transactionRef && ` (Ref: ${p.transactionRef})`}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-3">
+                            <span className="font-bold text-accent-700 dark:text-accent-400 text-sm">
+                              {formatCurrency(p.amount)}
+                            </span>
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPaymentToReverse(p);
+                                  setReversalReason("");
+                                  setShowReversePaymentModal(true);
+                                }}
+                                className="text-[11px] font-semibold text-red-600 dark:text-red-400 hover:underline px-2 py-1 rounded bg-red-50 dark:bg-red-950/40"
+                                title="Reverse / Void Mistaken Transaction"
+                              >
+                                Void / Reverse
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-surface-400 italic">No payments recorded for this flat.</p>
+                  )}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 2: PAYMENT REVERSAL MODAL */}
+      {showReversePaymentModal && paymentToReverse && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4">
+          <div className="card max-w-md w-full p-6 animate-scaleIn bg-white dark:bg-[#111827] border border-red-200 dark:border-red-900/60 shadow-2xl">
+            <div className="flex items-center justify-between pb-3 border-b border-surface-100 dark:border-surface-800">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 text-red-600" />
+                <h3 className="font-bold text-surface-900 dark:text-white text-base">
+                  Reverse / Void Payment
+                </h3>
+              </div>
+              <button onClick={() => setShowReversePaymentModal(false)} className="text-surface-400 hover:text-surface-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleExecutePaymentReversal} className="space-y-4 pt-4">
+              <div className="p-3 bg-red-50 dark:bg-red-950/40 rounded-lg text-xs text-red-800 dark:text-red-300 space-y-1">
+                <p><strong>Receipt Number:</strong> {paymentToReverse.receiptNumber}</p>
+                <p><strong>Amount:</strong> {formatCurrency(paymentToReverse.amount)}</p>
+                <p><strong>Payment Date:</strong> {new Date(paymentToReverse.paymentDate).toLocaleDateString("en-IN")}</p>
+                <p className="text-[11px] text-red-700/80 dark:text-red-400/80 mt-1">
+                  Reversing this payment will deduct allocated amounts from linked bills, restore outstanding dues, and log an immutable reversal record in the society audit trail.
+                </p>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-surface-700 dark:text-surface-300 block mb-1">
+                  Mandatory Written Reversal Reason <span className="text-red-500">*</span>
+                </label>
+                <textarea
+                  value={reversalReason}
+                  onChange={(e) => setReversalReason(e.target.value)}
+                  placeholder="e.g. Duplicate entry made in error; cheque dishonored by bank; corrected in manual cash book."
+                  required
+                  rows={3}
+                  className="input w-full text-xs"
+                />
+              </div>
+
+              <div className="flex justify-end gap-3 pt-3 border-t border-surface-100 dark:border-surface-800">
+                <button
+                  type="button"
+                  onClick={() => setShowReversePaymentModal(false)}
+                  className="btn btn-ghost text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isReversing || !reversalReason.trim()}
+                  className="btn btn-primary text-xs bg-red-600 hover:bg-red-700 text-white"
+                >
+                  {isReversing ? "Voiding Transaction..." : "Confirm & Void Payment"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 2 & 6: BILL ADJUSTMENT MODAL */}
+      {showAdjustmentModal && billToAdjust && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4">
+          <div className="card max-w-md w-full p-6 animate-scaleIn bg-white dark:bg-[#111827] border border-surface-200 dark:border-surface-700 shadow-2xl">
+            <div className="flex items-center justify-between pb-3 border-b border-surface-100 dark:border-surface-800">
+              <h3 className="font-bold text-surface-900 dark:text-white text-base">
+                Record Authorized Bill Adjustment
+              </h3>
+              <button onClick={() => setShowAdjustmentModal(false)} className="text-surface-400 hover:text-surface-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleExecuteAdjustment} className="space-y-4 pt-4">
+              <div className="p-3 bg-surface-50 dark:bg-surface-800 rounded-lg text-xs space-y-1">
+                <p><strong>Bill:</strong> {billToAdjust.billNumber} (Period: {billToAdjust.month})</p>
+                <p><strong>Current Due:</strong> {formatCurrency(billToAdjust.totalAmountDue)}</p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-surface-700 dark:text-surface-300 block mb-1">
+                    Adjustment Type
+                  </label>
+                  <select
+                    value={adjustmentType}
+                    onChange={(e: any) => setAdjustmentType(e.target.value)}
+                    className="input w-full text-xs"
+                  >
+                    <option value="CREDIT">Credit (Reduces Due)</option>
+                    <option value="DEBIT">Debit (Increases Due)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-surface-700 dark:text-surface-300 block mb-1">
+                    Amount (₹ INR) <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    placeholder="e.g. 500"
+                    value={adjustmentAmount}
+                    onChange={(e) => setAdjustmentAmount(e.target.value)}
+                    required
+                    className="input w-full text-xs"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-surface-700 dark:text-surface-300 block mb-1">
+                  Mandatory Written Reason <span className="text-red-500">*</span>
+                </label>
+                <textarea
+                  value={adjustmentReason}
+                  onChange={(e) => setAdjustmentReason(e.target.value)}
+                  placeholder="e.g. Committee resolution AGM-2026/04 approved concession for leak repair."
+                  required
+                  rows={3}
+                  className="input w-full text-xs"
+                />
+              </div>
+
+              <div className="flex justify-end gap-3 pt-3 border-t border-surface-100 dark:border-surface-800">
+                <button
+                  type="button"
+                  onClick={() => setShowAdjustmentModal(false)}
+                  className="btn btn-ghost text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isAdjusting || !adjustmentAmount || !adjustmentReason.trim()}
+                  className="btn btn-primary text-xs"
+                >
+                  {isAdjusting ? "Applying..." : "Save Adjustment"}
                 </button>
               </div>
             </form>
