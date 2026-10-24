@@ -1,0 +1,51 @@
+import { auth } from "@/lib/auth";
+import { redirect } from "next/navigation";
+import prisma from "@/lib/prisma";
+import FinanceClient from "./finance-client";
+
+export default async function FinancePage() {
+  const session = await auth();
+  if (!session) redirect("/login");
+
+  const [funds, expenses, incomes, expenseCategories, incomeCategories] = await Promise.all([
+    prisma.fund.findMany({
+      where: { isActive: true },
+      orderBy: { name: "asc" },
+    }),
+    prisma.expense.findMany({
+      include: {
+        category: true,
+        fund: true,
+      },
+      orderBy: { transactionDate: "desc" },
+      take: 100,
+    }),
+    prisma.incomeTransaction.findMany({
+      include: {
+        category: true,
+        fund: true,
+      },
+      orderBy: { transactionDate: "desc" },
+      take: 100,
+    }),
+    prisma.expenseCategory.findMany({
+      where: { isActive: true },
+      orderBy: { name: "asc" },
+    }),
+    prisma.incomeCategory.findMany({
+      where: { isActive: true },
+      orderBy: { name: "asc" },
+    }),
+  ]);
+
+  return (
+    <FinanceClient
+      funds={funds}
+      expenses={expenses}
+      incomes={incomes}
+      expenseCategories={expenseCategories}
+      incomeCategories={incomeCategories}
+      userRole={session.user.role}
+    />
+  );
+}

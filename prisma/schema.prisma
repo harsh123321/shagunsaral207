@@ -1,0 +1,862 @@
+// Shagun Saral 207 — Society Management Portal
+// Prisma Schema — Complete Database Design
+// All monetary values stored as Int (paise). 1 INR = 100 paise.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum UserRole {
+  SUPER_ADMIN
+  COMMITTEE_MEMBER
+  RESIDENT
+  AUDITOR
+}
+
+enum OccupancyStatus {
+  OWNER_OCCUPIED
+  RENTED
+  VACANT
+}
+
+enum PaymentStatus {
+  PAID
+  PARTIALLY_PAID
+  UNPAID
+  OVERDUE
+  CREDITED
+}
+
+enum PaymentMethod {
+  BANK_TRANSFER
+  UPI
+  CHEQUE
+  CASH
+  ONLINE_GATEWAY
+  OTHER
+}
+
+enum ExpenseStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  PAID
+  CANCELLED
+}
+
+enum AnnouncementStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum AnnouncementPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum ComplaintStatus {
+  SUBMITTED
+  UNDER_REVIEW
+  IN_PROGRESS
+  AWAITING_RESIDENT
+  RESOLVED
+  CLOSED
+}
+
+enum DocumentCategory {
+  RECEIPT
+  INVOICE
+  FINANCIAL_STATEMENT
+  MEETING_MINUTES
+  RULES_REGULATIONS
+  NOTICE
+  FESTIVAL_DOCUMENT
+  DONATION_RECEIPT
+  OTHER
+}
+
+enum FestivalContributionType {
+  VOLUNTARY
+  MANDATORY
+}
+
+enum DonationVisibility {
+  PUBLIC
+  ANONYMOUS
+  MEMBERS_ONLY
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  APPROVE
+  REJECT
+  REVERSE
+  LOGIN
+  LOGOUT
+  PERMISSION_CHANGE
+  RATE_CHANGE
+  BILL_GENERATE
+  PAYMENT_RECORD
+  EXPENSE_APPROVE
+  EXPENSE_REJECT
+  BANK_RECONCILE
+}
+
+enum NotificationType {
+  MAINTENANCE_DUE
+  PAYMENT_RECEIVED
+  ANNOUNCEMENT
+  COMPLAINT_UPDATE
+  FESTIVAL
+  MEETING
+  GENERAL
+}
+
+// ============================================================================
+// SOCIETY & SETTINGS
+// ============================================================================
+
+model SocietySetting {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  value       String
+  description String?
+  updatedBy   String?
+  updatedAt   DateTime @updatedAt
+  createdAt   DateTime @default(now())
+
+  @@map("society_settings")
+}
+
+// ============================================================================
+// USERS & AUTH
+// ============================================================================
+
+model User {
+  id             String    @id @default(cuid())
+  email          String    @unique
+  passwordHash   String
+  name           String
+  phone          String?
+  role           UserRole  @default(RESIDENT)
+  isActive       Boolean   @default(true)
+  emailVerified  DateTime?
+  lastLogin      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  // Relations
+  flatResidencies FlatResident[]
+  permissions     UserPermission[]
+  auditLogs       AuditLog[]           @relation("AuditActor")
+  createdBills    MaintenanceBill[]     @relation("BillCreator")
+  recordedPayments Payment[]           @relation("PaymentRecorder")
+  createdExpenses Expense[]            @relation("ExpenseCreator")
+  approvedExpenses Expense[]           @relation("ExpenseApprover")
+  announcements   Announcement[]
+  complaints      Complaint[]          @relation("ComplaintSubmitter")
+  assignedComplaints Complaint[]       @relation("ComplaintAssignee")
+  complaintResponses ComplaintResponse[]
+  notifications   Notification[]
+  festivalContributions FestivalContribution[]
+  donations       Donation[]
+  uploadedDocuments Document[]
+  bankReconciliations BankReconciliation[]
+
+  @@map("users")
+}
+
+model UserPermission {
+  id         String   @id @default(cuid())
+  userId     String
+  permission String
+  grantedBy  String?
+  grantedAt  DateTime @default(now())
+  revokedAt  DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, permission])
+  @@map("user_permissions")
+}
+
+// ============================================================================
+// BLOCKS & FLATS
+// ============================================================================
+
+model Block {
+  id          String   @id @default(cuid())
+  name        String   @unique // A, B, C, D
+  totalFloors Int
+  totalFlats  Int
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  flats Flat[]
+
+  @@map("blocks")
+}
+
+model Flat {
+  id              String          @id @default(cuid())
+  flatCode        String          @unique // e.g., A-001, B-023
+  blockId         String
+  floor           Int?            // Null until floor mapping is configured
+  flatNumber      Int
+  occupancyStatus OccupancyStatus @default(VACANT)
+  ownerName       String?
+  ownerPhone      String?
+  ownerEmail      String?
+  tenantName      String?
+  tenantPhone     String?
+  tenantEmail     String?
+  moveInDate      DateTime?
+  moveOutDate     DateTime?
+  isActive        Boolean         @default(true)
+  notes           String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  block           Block            @relation(fields: [blockId], references: [id])
+  residents       FlatResident[]
+  occupancyHistory OccupancyHistory[]
+  maintenanceBills MaintenanceBill[]
+  festivalContributions FestivalContribution[]
+  donations       Donation[]
+
+  @@unique([blockId, flatNumber])
+  @@index([blockId])
+  @@index([occupancyStatus])
+  @@map("flats")
+}
+
+model FlatResident {
+  id        String    @id @default(cuid())
+  flatId    String
+  userId    String
+  isOwner   Boolean   @default(false)
+  isTenant  Boolean   @default(false)
+  isPrimary Boolean   @default(false) // Primary contact for billing
+  startDate DateTime  @default(now())
+  endDate   DateTime?
+  isActive  Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  flat Flat @relation(fields: [flatId], references: [id])
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([flatId, userId, startDate])
+  @@index([flatId])
+  @@index([userId])
+  @@map("flat_residents")
+}
+
+model OccupancyHistory {
+  id              String          @id @default(cuid())
+  flatId          String
+  previousStatus  OccupancyStatus?
+  newStatus       OccupancyStatus
+  ownerName       String?
+  tenantName      String?
+  changeDate      DateTime        @default(now())
+  reason          String?
+  changedBy       String?
+  createdAt       DateTime        @default(now())
+
+  flat Flat @relation(fields: [flatId], references: [id])
+
+  @@index([flatId])
+  @@map("occupancy_history")
+}
+
+// ============================================================================
+// MAINTENANCE RATES & BILLING
+// ============================================================================
+
+model MaintenanceRate {
+  id              String          @id @default(cuid())
+  occupancyType   OccupancyStatus
+  rateInPaise     Int             // Monthly rate in paise
+  effectiveFrom   DateTime
+  effectiveTo     DateTime?
+  isActive        Boolean         @default(true)
+  description     String?
+  createdBy       String?
+  approvedBy      String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@index([occupancyType, effectiveFrom])
+  @@map("maintenance_rates")
+}
+
+model VacantFlatPolicy {
+  id              String   @id @default(cuid())
+  policyType      String   // "FULL_OWNER_RATE", "REDUCED_RATE", "ZERO", "CUSTOM_PERCENTAGE"
+  percentage      Int?     // If custom, percentage of owner rate (0-100)
+  customRatePaise Int?     // If absolute custom rate
+  effectiveFrom   DateTime
+  effectiveTo     DateTime?
+  isActive        Boolean  @default(true)
+  createdBy       String?
+  approvedBy      String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("vacant_flat_policies")
+}
+
+model MaintenanceBill {
+  id                String        @id @default(cuid())
+  billNumber        String        @unique
+  flatId            String
+  billingPeriod     String        // "YYYY-MM" format
+  occupancyStatus   OccupancyStatus
+  rateApplied       Int           // Rate in paise at time of billing
+  openingBalance    Int           @default(0) // Previous outstanding in paise
+  currentCharge     Int           // This month's charge in paise
+  adjustments       Int           @default(0) // Credits/debits in paise (negative for credits)
+  totalDue          Int           // openingBalance + currentCharge + adjustments
+  totalPaid         Int           @default(0) // Sum of allocated payments in paise
+  closingBalance    Int           // totalDue - totalPaid
+  dueDate           DateTime
+  paymentStatus     PaymentStatus @default(UNPAID)
+  notes             String?
+  generatedBy       String?
+  isFinalized       Boolean       @default(false)
+  finalizedAt       DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  flat     Flat      @relation(fields: [flatId], references: [id])
+  creator  User?     @relation("BillCreator", fields: [generatedBy], references: [id])
+  payments PaymentAllocation[]
+
+  @@unique([flatId, billingPeriod])
+  @@index([flatId])
+  @@index([billingPeriod])
+  @@index([paymentStatus])
+  @@map("maintenance_bills")
+}
+
+// ============================================================================
+// PAYMENTS
+// ============================================================================
+
+model Payment {
+  id                String        @id @default(cuid())
+  receiptNumber     String        @unique
+  flatId            String
+  amount            Int           // Total payment in paise
+  paymentDate       DateTime
+  paymentMethod     PaymentMethod
+  transactionRef    String?       // Bank ref / UPI ref / cheque no
+  receivingAccount  String?       // Which society account received it
+  notes             String?
+  recordedBy        String?
+  verifiedBy        String?
+  verifiedAt        DateTime?
+  isVerified        Boolean       @default(false)
+  isReversed        Boolean       @default(false)
+  reversalReason    String?
+  reversedAt        DateTime?
+  reversedBy        String?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  recorder    User?              @relation("PaymentRecorder", fields: [recordedBy], references: [id])
+  allocations PaymentAllocation[]
+
+  @@index([flatId])
+  @@index([paymentDate])
+  @@map("payments")
+}
+
+model PaymentAllocation {
+  id        String @id @default(cuid())
+  paymentId String
+  billId    String
+  amount    Int    // Amount allocated to this bill in paise
+  createdAt DateTime @default(now())
+
+  payment Payment         @relation(fields: [paymentId], references: [id])
+  bill    MaintenanceBill @relation(fields: [billId], references: [id])
+
+  @@unique([paymentId, billId])
+  @@map("payment_allocations")
+}
+
+// ============================================================================
+// INCOME & EXPENSES
+// ============================================================================
+
+model IncomeCategory {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  isSystem    Boolean  @default(false) // System categories can't be deleted
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  transactions IncomeTransaction[]
+
+  @@map("income_categories")
+}
+
+model IncomeTransaction {
+  id              String        @id @default(cuid())
+  transactionId   String        @unique // Human-readable transaction ID
+  categoryId      String
+  amount          Int           // In paise
+  transactionDate DateTime
+  description     String
+  paymentMethod   PaymentMethod?
+  transactionRef  String?
+  receivedFrom    String?
+  fundId          String?       // If restricted to a specific fund
+  notes           String?
+  recordedBy      String?
+  isReversed      Boolean       @default(false)
+  reversalReason  String?
+  reversedAt      DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  category IncomeCategory @relation(fields: [categoryId], references: [id])
+  fund     Fund?          @relation(fields: [fundId], references: [id])
+  documents Document[]
+
+  @@index([categoryId])
+  @@index([transactionDate])
+  @@map("income_transactions")
+}
+
+model ExpenseCategory {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  isSystem    Boolean  @default(false)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  expenses Expense[]
+
+  @@map("expense_categories")
+}
+
+model Expense {
+  id              String        @id @default(cuid())
+  transactionId   String        @unique
+  categoryId      String
+  amount          Int           // In paise
+  transactionDate DateTime
+  description     String
+  purpose         String?
+  vendorName      String?
+  paymentMethod   PaymentMethod?
+  paymentRef      String?
+  fundId          String?
+  budgetId        String?
+  status          ExpenseStatus @default(DRAFT)
+  notes           String?
+  createdBy       String?
+  approvedBy      String?
+  approvedAt      DateTime?
+  rejectionReason String?
+  isReversed      Boolean       @default(false)
+  reversalReason  String?
+  reversedAt      DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  category  ExpenseCategory @relation(fields: [categoryId], references: [id])
+  creator   User?           @relation("ExpenseCreator", fields: [createdBy], references: [id])
+  approver  User?           @relation("ExpenseApprover", fields: [approvedBy], references: [id])
+  fund      Fund?           @relation(fields: [fundId], references: [id])
+  documents Document[]
+
+  @@index([categoryId])
+  @@index([status])
+  @@index([transactionDate])
+  @@map("expenses")
+}
+
+// ============================================================================
+// FUNDS (for separating maintenance, festival, donation funds)
+// ============================================================================
+
+model Fund {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  isRestricted Boolean @default(false) // Restricted funds can only be used for specified purpose
+  purpose     String?
+  balance     Int      @default(0) // Current balance in paise
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  incomeTransactions IncomeTransaction[]
+  expenses           Expense[]
+
+  @@map("funds")
+}
+
+// ============================================================================
+// FESTIVALS
+// ============================================================================
+
+model Festival {
+  id                 String                    @id @default(cuid())
+  name               String
+  description        String?
+  startDate          DateTime
+  endDate            DateTime?
+  venue              String?
+  targetAmountPaise  Int?                      // Collection target in paise
+  budgetPaise        Int?                      // Approved budget in paise
+  contributionType   FestivalContributionType  @default(VOLUNTARY)
+  suggestedAmountPaise Int?                    // Suggested per-flat contribution in paise
+  isActive           Boolean                   @default(true)
+  isArchived         Boolean                   @default(false)
+  coordinatorId      String?
+  notes              String?
+  createdBy          String?
+  createdAt          DateTime                  @default(now())
+  updatedAt          DateTime                  @updatedAt
+
+  contributions FestivalContribution[]
+  expenses      FestivalExpense[]
+  documents     Document[]
+
+  @@map("festivals")
+}
+
+model FestivalContribution {
+  id              String        @id @default(cuid())
+  festivalId      String
+  flatId          String?
+  contributorName String?
+  userId          String?
+  amount          Int           // In paise
+  paymentDate     DateTime
+  paymentMethod   PaymentMethod
+  transactionRef  String?
+  receiptNumber   String?
+  isRefunded      Boolean       @default(false)
+  refundAmount    Int?
+  refundDate      DateTime?
+  refundReason    String?
+  notes           String?
+  recordedBy      String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  festival Festival @relation(fields: [festivalId], references: [id])
+  flat     Flat?    @relation(fields: [flatId], references: [id])
+  user     User?    @relation(fields: [userId], references: [id])
+
+  @@index([festivalId])
+  @@index([flatId])
+  @@map("festival_contributions")
+}
+
+model FestivalExpense {
+  id              String        @id @default(cuid())
+  festivalId      String
+  description     String
+  vendorName      String?
+  amount          Int           // In paise
+  paymentDate     DateTime?
+  paymentMethod   PaymentMethod?
+  paymentRef      String?
+  status          ExpenseStatus @default(DRAFT)
+  approvedBy      String?
+  approvedAt      DateTime?
+  notes           String?
+  createdBy       String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  festival  Festival   @relation(fields: [festivalId], references: [id])
+  documents Document[]
+
+  @@index([festivalId])
+  @@map("festival_expenses")
+}
+
+// ============================================================================
+// DONATIONS
+// ============================================================================
+
+model Donation {
+  id              String             @id @default(cuid())
+  receiptNumber   String             @unique
+  flatId          String?
+  donorName       String?
+  userId          String?
+  amount          Int                // In paise
+  donationDate    DateTime
+  paymentMethod   PaymentMethod
+  transactionRef  String?
+  purpose         String?            // General or specific purpose
+  isRestricted    Boolean            @default(false) // Purpose-restricted donation
+  visibility      DonationVisibility @default(PUBLIC)
+  utilizedAmount  Int                @default(0) // Amount utilized in paise
+  remainingAmount Int                @default(0) // Remaining restricted balance
+  notes           String?
+  recordedBy      String?
+  isRefunded      Boolean            @default(false)
+  refundAmount    Int?
+  refundDate      DateTime?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  flat      Flat?      @relation(fields: [flatId], references: [id])
+  user      User?      @relation(fields: [userId], references: [id])
+  documents Document[]
+
+  @@index([donationDate])
+  @@map("donations")
+}
+
+// ============================================================================
+// ANNOUNCEMENTS & RULES
+// ============================================================================
+
+model Announcement {
+  id          String               @id @default(cuid())
+  title       String
+  content     String
+  priority    AnnouncementPriority @default(NORMAL)
+  status      AnnouncementStatus   @default(DRAFT)
+  isPublic    Boolean              @default(false) // Visible on public landing page
+  publishDate DateTime?
+  expiryDate  DateTime?
+  authorId    String
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  author    User       @relation(fields: [authorId], references: [id])
+  documents Document[]
+
+  @@index([status, publishDate])
+  @@map("announcements")
+}
+
+model Rule {
+  id            String   @id @default(cuid())
+  title         String
+  content       String
+  category      String?
+  version       Int      @default(1)
+  effectiveDate DateTime
+  isApproved    Boolean  @default(false)
+  isDraft       Boolean  @default(true)
+  approvedBy    String?
+  approvedAt    DateTime?
+  createdBy     String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  documents Document[]
+
+  @@map("rules")
+}
+
+// ============================================================================
+// DOCUMENTS
+// ============================================================================
+
+model Document {
+  id           String           @id @default(cuid())
+  fileName     String
+  originalName String
+  filePath     String
+  fileSize     Int              // In bytes
+  mimeType     String
+  category     DocumentCategory
+  description  String?
+  uploadedById String
+  isPublic     Boolean          @default(false)
+  version      Int              @default(1)
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  uploadedBy User @relation(fields: [uploadedById], references: [id])
+
+  // Optional links to related entities
+  incomeTransactionId  String?
+  expenseId            String?
+  festivalId           String?
+  festivalExpenseId    String?
+  donationId           String?
+  announcementId       String?
+  ruleId               String?
+  complaintId          String?
+
+  incomeTransaction IncomeTransaction? @relation(fields: [incomeTransactionId], references: [id])
+  expense           Expense?           @relation(fields: [expenseId], references: [id])
+  festival          Festival?          @relation(fields: [festivalId], references: [id])
+  festivalExpense   FestivalExpense?   @relation(fields: [festivalExpenseId], references: [id])
+  donation          Donation?          @relation(fields: [donationId], references: [id])
+  announcement      Announcement?      @relation(fields: [announcementId], references: [id])
+  rule              Rule?              @relation(fields: [ruleId], references: [id])
+  complaint         Complaint?         @relation(fields: [complaintId], references: [id])
+
+  @@index([category])
+  @@index([uploadedById])
+  @@map("documents")
+}
+
+// ============================================================================
+// COMPLAINTS & SUGGESTIONS
+// ============================================================================
+
+model Complaint {
+  id             String          @id @default(cuid())
+  referenceId    String          @unique // Human-readable reference
+  category       String
+  title          String
+  description    String
+  submittedById  String
+  assignedToId   String?
+  status         ComplaintStatus @default(SUBMITTED)
+  resolvedAt     DateTime?
+  closedAt       DateTime?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  submittedBy User               @relation("ComplaintSubmitter", fields: [submittedById], references: [id])
+  assignedTo  User?              @relation("ComplaintAssignee", fields: [assignedToId], references: [id])
+  responses   ComplaintResponse[]
+  documents   Document[]
+
+  @@index([submittedById])
+  @@index([status])
+  @@map("complaints")
+}
+
+model ComplaintResponse {
+  id          String   @id @default(cuid())
+  complaintId String
+  responderId String
+  message     String
+  createdAt   DateTime @default(now())
+
+  complaint Complaint @relation(fields: [complaintId], references: [id])
+  responder User      @relation(fields: [responderId], references: [id])
+
+  @@index([complaintId])
+  @@map("complaint_responses")
+}
+
+// ============================================================================
+// NOTIFICATIONS
+// ============================================================================
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  type      NotificationType
+  title     String
+  message   String
+  link      String?          // Optional link to relevant page
+  isRead    Boolean          @default(false)
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+// ============================================================================
+// AUDIT LOG
+// ============================================================================
+
+model AuditLog {
+  id            String      @id @default(cuid())
+  actorId       String?
+  action        AuditAction
+  entityType    String      // e.g., "MaintenanceBill", "Payment", "Expense"
+  entityId      String?
+  previousValue String?     @db.Text // JSON of previous values
+  newValue      String?     @db.Text // JSON of new values
+  reason        String?
+  ipAddress     String?
+  userAgent     String?
+  createdAt     DateTime    @default(now())
+
+  actor User? @relation("AuditActor", fields: [actorId], references: [id])
+
+  @@index([actorId])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ============================================================================
+// BANK ACCOUNTS & RECONCILIATION (COMMITTEE ONLY)
+// ============================================================================
+
+model BankAccount {
+  id                 String               @id @default(cuid())
+  bankName           String               // e.g. "State Bank of India", "HDFC Bank"
+  accountNumber      String               @unique // Masked in normal views
+  accountType        String               @default("CURRENT") // CURRENT, SAVINGS, FIXED_DEPOSIT
+  branch             String?              // e.g. "Gandhinagar Sector 11"
+  ifscCode           String?
+  statementBalance   Int                  @default(0) // Verified balance in paise
+  lastStatementDate  DateTime?
+  isActive           Boolean              @default(true)
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+
+  reconciliations    BankReconciliation[]
+
+  @@map("bank_accounts")
+}
+
+model BankReconciliation {
+  id                   String      @id @default(cuid())
+  bankAccountId        String
+  periodStart          DateTime
+  periodEnd            DateTime
+  statementBalance     Int         // Statement closing balance in paise
+  ledgerBalance        Int         // Society ledger closing balance in paise
+  difference           Int         // statementBalance - ledgerBalance in paise
+  unreconciledCount    Int         @default(0)
+  notes                String?
+  status               String      @default("RECONCILED") // RECONCILED, DISCREPANCY, PENDING_REVIEW
+  reconciledById       String
+  createdAt            DateTime    @default(now())
+  updatedAt            DateTime    @updatedAt
+
+  bankAccount          BankAccount @relation(fields: [bankAccountId], references: [id])
+  reconciler           User        @relation(fields: [reconciledById], references: [id])
+
+  @@index([bankAccountId])
+  @@index([periodEnd])
+  @@map("bank_reconciliations")
+}
