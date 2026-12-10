@@ -9,10 +9,48 @@ export default async function MaintenancePage() {
 
   const now = new Date();
   const currentPeriod = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const isResident = session.user.role === "RESIDENT";
 
-  // Fetch all maintenance bills, payments, rates, flats, and settings
+  // If resident: determine their registered flat(s)
+  let residentFlatIds: string[] = [];
+  if (isResident) {
+    const flatResidencies = await prisma.flatResident.findMany({
+      where: {
+        userId: session.user.id,
+        isActive: true,
+      },
+      select: { flatId: true },
+    });
+
+    residentFlatIds = flatResidencies.map((r) => r.flatId);
+
+    // Also match by email if registered in ownerEmail or tenantEmail
+    const emailMatches = await prisma.flat.findMany({
+      where: {
+        OR: [
+          { ownerEmail: { equals: session.user.email, mode: "insensitive" } },
+          { tenantEmail: { equals: session.user.email, mode: "insensitive" } },
+        ],
+      },
+      select: { id: true },
+    });
+
+    for (const match of emailMatches) {
+      if (!residentFlatIds.includes(match.id)) {
+        residentFlatIds.push(match.id);
+      }
+    }
+  }
+
+  // Filter bills and payments strictly if resident
+  const billWhere = isResident ? { flatId: { in: residentFlatIds } } : {};
+  const paymentWhere = isResident ? { flatId: { in: residentFlatIds } } : {};
+  const flatWhere = isResident ? { id: { in: residentFlatIds } } : {};
+
+  // Fetch data
   const [bills, payments, rates, flats, settingsRecords] = await Promise.all([
     prisma.maintenanceBill.findMany({
+      where: billWhere,
       include: {
         flat: {
           include: { block: true },
@@ -22,6 +60,7 @@ export default async function MaintenancePage() {
       orderBy: [{ billingPeriod: "desc" }, { flat: { flatCode: "asc" } }],
     }),
     prisma.payment.findMany({
+      where: paymentWhere,
       orderBy: { paymentDate: "desc" },
       take: 100,
     }),
@@ -30,6 +69,7 @@ export default async function MaintenancePage() {
       orderBy: { occupancyType: "asc" },
     }),
     prisma.flat.findMany({
+      where: flatWhere,
       include: { block: true },
       orderBy: [{ block: { name: "asc" } }, { flatNumber: "asc" }],
     }),

@@ -1,7 +1,80 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark-mode-disabled, .dark-mode-disabled *));
+
+/* ===== CSS Variables for Light Mode & Dark Mode ===== */
+:root {
+  --background: #f8fafc;
+  --foreground: #0f172a;
+  --card: #ffffff;
+  --card-foreground: #0f172a;
+  --popover: #ffffff;
+  --popover-foreground: #0f172a;
+  --primary: #1a56db;
+  --primary-foreground: #ffffff;
+  --secondary: #f1f5f9;
+  --secondary-foreground: #0f172a;
+  --muted: #f1f5f9;
+  --muted-foreground: #64748b;
+  --accent: #f1f5f9;
+  --accent-foreground: #0f172a;
+  --destructive: #ef4444;
+  --destructive-foreground: #ffffff;
+  --border: #e2e8f0;
+  --input: #e2e8f0;
+  --ring: #1a56db;
+
+  /* Surface scale (Light) */
+  --surface-50: #f8fafc;
+  --surface-100: #f1f5f9;
+  --surface-200: #e2e8f0;
+  --surface-300: #cbd5e1;
+  --surface-400: #94a3b8;
+  --surface-500: #64748b;
+  --surface-600: #475569;
+  --surface-700: #334155;
+  --surface-800: #1e293b;
+  --surface-900: #0f172a;
+}
+
+html.dark {
+  color-scheme: dark;
+
+  /* Subtle Dark Mode Tokens — Slate & Charcoal */
+  --background: #0f172a;
+  --foreground: #f8fafc;
+  --card: #1e293b;
+  --card-foreground: #f8fafc;
+  --popover: #1e293b;
+  --popover-foreground: #f8fafc;
+  --primary: #3b82f6;
+  --primary-foreground: #ffffff;
+  --secondary: #162032;
+  --secondary-foreground: #f8fafc;
+  --muted: #162032;
+  --muted-foreground: #94a3b8;
+  --accent: #1e293b;
+  --accent-foreground: #f8fafc;
+  --destructive: #ef4444;
+  --destructive-foreground: #ffffff;
+  --border: #2c3a50;
+  --input: #2c3a50;
+  --ring: #3b82f6;
+
+  /* Surface scale (Dark Mode) */
+  --surface-50: #0f172a;
+  --surface-100: #162032;
+  --surface-200: #1e293b;
+  --surface-300: #2c3a50;
+  --surface-400: #64748b;
+  --surface-500: #94a3b8;
+  --surface-600: #cbd5e1;
+  --surface-700: #e2e8f0;
+  --surface-800: #1e293b;
+  --surface-900: #f8fafc;
+}
 
 @theme {
-  /* Shagun Saral 207 — Design System Colors */
+  /* Design System Colors */
   --color-primary-50: #e8f0fe;
   --color-primary-100: #c5d9fc;
   --color-primary-200: #9dbff9;
@@ -25,16 +98,37 @@
   --color-accent-800: #074b33;
   --color-accent-900: #043222;
 
-  --color-surface-50: #fafbfc;
-  --color-surface-100: #f4f5f7;
-  --color-surface-200: #e8eaed;
-  --color-surface-300: #d1d5db;
-  --color-surface-400: #9ca3af;
-  --color-surface-500: #6b7280;
-  --color-surface-600: #4b5563;
-  --color-surface-700: #374151;
-  --color-surface-800: #1f2937;
-  --color-surface-900: #111827;
+  --color-surface-50: var(--surface-50);
+  --color-surface-100: var(--surface-100);
+  --color-surface-200: var(--surface-200);
+  --color-surface-300: var(--surface-300);
+  --color-surface-400: var(--surface-400);
+  --color-surface-500: var(--surface-500);
+  --color-surface-600: var(--surface-600);
+  --color-surface-700: var(--surface-700);
+  --color-surface-800: var(--surface-800);
+  --color-surface-900: var(--surface-900);
+
+  /* Semantic UI Tokens */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
 
   --color-warning-500: #f59e0b;
   --color-danger-500: #ef4444;
@@ -52,9 +146,9 @@
   --radius-xl: 1rem;
 
   /* Shadows */
-  --shadow-card: 0 1px 3px 0 rgba(0, 0, 0, 0.06), 0 1px 2px -1px rgba(0, 0, 0, 0.06);
+  --shadow-card: 0 1px 3px 0 rgba(0, 0, 0, 0.05), 0 1px 2px -1px rgba(0, 0, 0, 0.05);
   --shadow-elevated: 0 4px 6px -1px rgba(0, 0, 0, 0.07), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
-  --shadow-modal: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+  --shadow-modal: 0 20px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
 }
 
 /* ===== Base Styles ===== */
@@ -66,31 +160,10 @@ html {
 
 body {
   font-family: var(--font-sans);
-  background-color: var(--color-surface-50);
-  color: var(--color-surface-900);
+  background-color: var(--background);
+  color: var(--foreground);
   line-height: 1.6;
   transition: background-color 0.2s ease, color 0.2s ease;
-}
-
-/* ===== Dark Mode Theme Tokens ===== */
-html.dark {
-  --color-surface-50: #0a0e17;
-  --color-surface-100: #111827;
-  --color-surface-200: #1f293d;
-  --color-surface-300: #374151;
-  --color-surface-400: #9ca3af;
-  --color-surface-500: #d1d5db;
-  --color-surface-600: #e5e7eb;
-  --color-surface-700: #f3f4f6;
-  --color-surface-800: #f9fafb;
-  --color-surface-900: #ffffff;
-
-  color-scheme: dark;
-}
-
-html.dark body {
-  background-color: #0b0f19;
-  color: #f3f4f6;
 }
 
 /* ===== Custom Scrollbar ===== */
@@ -104,16 +177,20 @@ html.dark body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--color-surface-300);
+  background: #cbd5e1;
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--color-surface-400);
+  background: #94a3b8;
 }
 
 html.dark ::-webkit-scrollbar-thumb {
-  background: #374151;
+  background: #334155;
+}
+
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: #475569;
 }
 
 /* ===== Focus Styles ===== */
@@ -127,19 +204,16 @@ html.dark ::-webkit-scrollbar-thumb {
 h1, h2, h3, h4, h5, h6 {
   font-weight: 600;
   line-height: 1.3;
-  color: var(--color-surface-900);
-}
-
-html.dark h1, html.dark h2, html.dark h3, html.dark h4, html.dark h5, html.dark h6 {
-  color: #f9fafb;
+  color: var(--foreground);
 }
 
 /* ===== Card Component ===== */
 .card {
-  background: white;
-  border: 1px solid var(--color-surface-200);
+  background-color: var(--card);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
+  color: var(--card-foreground);
   transition: box-shadow 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
 }
 
@@ -148,13 +222,9 @@ html.dark h1, html.dark h2, html.dark h3, html.dark h4, html.dark h5, html.dark 
 }
 
 html.dark .card {
-  background-color: #111827;
-  border-color: #1f293d;
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.4), 0 2px 4px -2px rgba(0, 0, 0, 0.3);
-}
-
-html.dark .card:hover {
-  border-color: #374151;
+  background-color: #1e293b;
+  border-color: #2c3a50;
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.25), 0 2px 4px -2px rgba(0, 0, 0, 0.2);
 }
 
 /* ===== Button Styles ===== */
@@ -180,39 +250,39 @@ html.dark .card:hover {
 }
 
 .btn-outline {
-  border: 1px solid var(--color-surface-300);
+  border: 1px solid var(--border);
   background-color: transparent;
-  color: var(--color-surface-700);
+  color: var(--foreground);
 }
 .btn-outline:hover {
-  background-color: var(--color-surface-100);
-  color: var(--color-surface-900);
+  background-color: var(--muted);
+  color: var(--foreground);
 }
 
 html.dark .btn-outline {
-  border-color: #374151;
-  color: #d1d5db;
+  border-color: #334155;
+  color: #e2e8f0;
 }
 html.dark .btn-outline:hover {
-  background-color: #1f2937;
-  color: white;
+  background-color: #253347;
+  color: #ffffff;
 }
 
 .btn-ghost {
   background-color: transparent;
-  color: var(--color-surface-600);
+  color: var(--muted-foreground);
   border: 1px solid transparent;
 }
 .btn-ghost:hover {
-  background-color: var(--color-surface-100);
-  color: var(--color-surface-900);
+  background-color: var(--muted);
+  color: var(--foreground);
 }
 html.dark .btn-ghost {
-  color: #9ca3af;
+  color: #94a3b8;
 }
 html.dark .btn-ghost:hover {
-  background-color: #1f2937;
-  color: white;
+  background-color: #253347;
+  color: #ffffff;
 }
 
 /* ===== Input & Form Controls ===== */
@@ -220,11 +290,11 @@ html.dark .btn-ghost:hover {
   display: block;
   width: 100%;
   border-radius: var(--radius-md);
-  border: 1px solid var(--color-surface-300);
-  background-color: white;
+  border: 1px solid var(--border);
+  background-color: var(--card);
   padding: 0.5rem 0.75rem;
   font-size: 0.875rem;
-  color: var(--color-surface-900);
+  color: var(--foreground);
   transition: border-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out, background-color 0.2s ease;
 }
 
@@ -235,24 +305,35 @@ html.dark .btn-ghost:hover {
 }
 
 html.dark .input {
-  background-color: #131b2e;
-  border-color: #26354f;
-  color: #f9fafb;
+  background-color: #162032;
+  border-color: #2c3a50;
+  color: #f8fafc;
 }
 
 html.dark .input:focus {
-  border-color: var(--color-primary-400);
-  box-shadow: 0 0 0 2px rgba(85, 144, 243, 0.25);
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25);
+}
+
+html.dark .input::placeholder {
+  color: #64748b;
 }
 
 html.dark select.input option {
-  background-color: #111827;
-  color: #f9fafb;
+  background-color: #1e293b;
+  color: #f8fafc;
+}
+
+/* Default browser inputs in dark mode */
+html.dark input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]),
+html.dark select,
+html.dark textarea {
+  color-scheme: dark;
 }
 
 /* ===== Financial Values ===== */
 .currency-positive {
-  color: var(--color-accent-600);
+  color: #0b7d56;
   font-weight: 600;
 }
 html.dark .currency-positive {
@@ -260,7 +341,7 @@ html.dark .currency-positive {
 }
 
 .currency-negative {
-  color: var(--color-danger-500);
+  color: #ef4444;
   font-weight: 600;
 }
 html.dark .currency-negative {
@@ -268,11 +349,11 @@ html.dark .currency-negative {
 }
 
 .currency-neutral {
-  color: var(--color-surface-700);
+  color: var(--foreground);
   font-weight: 600;
 }
 html.dark .currency-neutral {
-  color: #d1d5db;
+  color: #e2e8f0;
 }
 
 /* ===== Status Badges ===== */
@@ -330,15 +411,26 @@ html.dark .badge-info {
   border-color: rgba(96, 165, 250, 0.3);
 }
 
+.badge-primary {
+  background-color: #eff6ff;
+  color: #1e40af;
+  border: 1px solid #bfdbfe;
+}
+html.dark .badge-primary {
+  background-color: rgba(59, 130, 246, 0.15);
+  color: #60a5fa;
+  border-color: rgba(96, 165, 250, 0.3);
+}
+
 .badge-neutral {
-  background-color: var(--color-surface-100);
-  color: var(--color-surface-600);
-  border: 1px solid var(--color-surface-300);
+  background-color: var(--muted);
+  color: var(--muted-foreground);
+  border: 1px solid var(--border);
 }
 html.dark .badge-neutral {
-  background-color: #1f2937;
-  color: #d1d5db;
-  border-color: #374151;
+  background-color: #1e293b;
+  color: #cbd5e1;
+  border-color: #334155;
 }
 
 /* ===== Animations ===== */
@@ -384,20 +476,20 @@ html.dark .badge-neutral {
   font-size: 0.75rem;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: var(--color-surface-500);
-  background-color: var(--color-surface-50);
-  border-bottom: 2px solid var(--color-surface-200);
+  color: var(--muted-foreground);
+  background-color: var(--muted);
+  border-bottom: 2px solid var(--border);
   white-space: nowrap;
 }
 
 .data-table tbody td {
   padding: 0.75rem 1rem;
-  border-bottom: 1px solid var(--color-surface-100);
+  border-bottom: 1px solid var(--border);
   vertical-align: middle;
 }
 
 .data-table tbody tr:hover {
-  background-color: var(--color-surface-50);
+  background-color: var(--muted);
 }
 
 .data-table tbody tr:last-child td {
@@ -405,18 +497,18 @@ html.dark .badge-neutral {
 }
 
 html.dark .data-table thead th {
-  background-color: #111827;
-  border-bottom-color: #1f293d;
-  color: #9ca3af;
+  background-color: #162032;
+  border-bottom-color: #2c3a50;
+  color: #94a3b8;
 }
 
 html.dark .data-table tbody td {
-  border-bottom-color: #1f293d;
-  color: #e5e7eb;
+  border-bottom-color: #273549;
+  color: #e2e8f0;
 }
 
 html.dark .data-table tbody tr:hover {
-  background-color: #162032;
+  background-color: #1e293b;
 }
 
 /* ===== Print Styles ===== */
@@ -438,4 +530,54 @@ html.dark .data-table tbody tr:hover {
     background: white !important;
     color: black !important;
   }
+}
+
+/* ===== Modal Dialogs in Dark Mode ===== */
+html.dark [role="dialog"],
+html.dark .modal-content,
+html.dark [class*="dialog-content"] {
+  background-color: #1e293b !important;
+  border-color: #334155 !important;
+  color: #f8fafc !important;
+}
+
+/* Fix any modals or panels with hardcoded bg-white */
+html.dark .fixed [class*="bg-white"] {
+  background-color: #1e293b;
+  border-color: #334155;
+  color: #f8fafc;
+}
+
+/* Contextual dark mode adjustments for elements without dark: variants */
+html.dark .bg-surface-50:not([class*="dark:bg-"]) {
+  background-color: #0f172a;
+}
+html.dark .bg-surface-100:not([class*="dark:bg-"]) {
+  background-color: #162032;
+}
+html.dark .border-surface-100:not([class*="dark:border-"]) {
+  border-color: #273549;
+}
+html.dark .border-surface-200:not([class*="dark:border-"]) {
+  border-color: #2c3a50;
+}
+html.dark .border-surface-300:not([class*="dark:border-"]) {
+  border-color: #334155;
+}
+
+/* Auto text contrast in dark mode */
+html.dark .text-surface-900:not([class*="dark:text-"]) {
+  color: #f8fafc;
+}
+html.dark .text-surface-800:not([class*="dark:text-"]) {
+  color: #f1f5f9;
+}
+html.dark .text-surface-700:not([class*="dark:text-"]) {
+  color: #e2e8f0;
+}
+html.dark .text-surface-600:not([class*="dark:text-"]) {
+  color: #cbd5e1;
+}
+html.dark .text-surface-500:not([class*="dark:text-"]) {
+  color: #94a3b8;
 }

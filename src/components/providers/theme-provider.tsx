@@ -13,44 +13,24 @@ interface ThemeContextType {
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>("light");
-  const [mounted, setMounted] = useState(false);
+  // Always default to clean normal light theme as requested
+  const [theme] = useState<Theme>("light");
 
   useEffect(() => {
-    // 1. Check local storage
-    const storedTheme = localStorage.getItem("ss207-theme") as Theme | null;
-    if (storedTheme === "dark" || storedTheme === "light") {
-      setThemeState(storedTheme);
-      applyTheme(storedTheme);
-    } else {
-      // 2. Check system preference
-      const systemDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-      const initialTheme = systemDark ? "dark" : "light";
-      setThemeState(initialTheme);
-      applyTheme(initialTheme);
-    }
-    setMounted(true);
+    try {
+      localStorage.removeItem("ss207-theme");
+      const root = document.documentElement;
+      root.classList.remove("dark");
+      root.setAttribute("data-theme", "light");
+    } catch {}
   }, []);
 
-  const applyTheme = (t: Theme) => {
-    const root = document.documentElement;
-    if (t === "dark") {
-      root.classList.add("dark");
-    } else {
-      root.classList.remove("dark");
-    }
-    root.setAttribute("data-theme", t);
-  };
-
-  const setTheme = (newTheme: Theme) => {
-    setThemeState(newTheme);
-    localStorage.setItem("ss207-theme", newTheme);
-    applyTheme(newTheme);
+  const setTheme = () => {
+    // No-op: standard default theme is locked
   };
 
   const toggleTheme = () => {
-    const next = theme === "dark" ? "light" : "dark";
-    setTheme(next);
+    // No-op: standard default theme is locked
   };
 
   return (

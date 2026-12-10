@@ -124,7 +124,7 @@ export default function BlocksClient({
               className={`p-4 rounded-xl border text-left transition-all ${
                 isSelected
                   ? "bg-primary-50 border-primary-500 shadow-sm ring-2 ring-primary-500/20"
-                  : "bg-white border-surface-200 hover:border-surface-300"
+                  : "bg-white dark:bg-[#1e293b] border-surface-200 dark:border-[#334155] text-surface-700 dark:text-slate-200 hover:border-surface-300 dark:hover:border-slate-500"
               }`}
             >
               <div className="flex items-center justify-between mb-2">

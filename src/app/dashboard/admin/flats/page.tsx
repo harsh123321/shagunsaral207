@@ -2,13 +2,16 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { getFlatMapping, updateFlatMapping } from "@/actions/flats";
-import { Building2, Search, Save, CheckCircle2, AlertCircle, RefreshCw } from "lucide-react";
+import { Building2, Search, Save, CheckCircle2, AlertCircle, RefreshCw, Mail, Phone, User } from "lucide-react";
 
 interface FlatItem {
   id: string;
   flatCode: string;
   flatNumber: number | string;
   floor: number;
+  ownerName?: string | null;
+  ownerEmail?: string | null;
+  ownerPhone?: string | null;
   block?: {
     name: string;
   };
@@ -19,7 +22,18 @@ export default function FlatMappingPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [selectedBlock, setSelectedBlock] = useState("ALL");
-  const [updates, setUpdates] = useState<Record<string, { flatCode: string; flatNumber: string }>>({});
+  const [updates, setUpdates] = useState<
+    Record<
+      string,
+      {
+        flatCode: string;
+        flatNumber: string;
+        ownerEmail: string;
+        ownerPhone: string;
+        ownerName: string;
+      }
+    >
+  >({});
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [isPending, startTransition] = useTransition();
 
@@ -30,9 +44,24 @@ export default function FlatMappingPage() {
       setMessage({ type: "error", text: res.error });
     } else if (res.data) {
       setFlats(res.data as unknown as FlatItem[]);
-      const init: Record<string, { flatCode: string; flatNumber: string }> = {};
+      const init: Record<
+        string,
+        {
+          flatCode: string;
+          flatNumber: string;
+          ownerEmail: string;
+          ownerPhone: string;
+          ownerName: string;
+        }
+      > = {};
       res.data.forEach((f: any) => {
-        init[f.id] = { flatCode: f.flatCode, flatNumber: String(f.flatNumber) };
+        init[f.id] = {
+          flatCode: f.flatCode,
+          flatNumber: String(f.flatNumber),
+          ownerEmail: f.ownerEmail || "",
+          ownerPhone: f.ownerPhone || "",
+          ownerName: f.ownerName || "",
+        };
       });
       setUpdates(init);
     }
@@ -43,7 +72,11 @@ export default function FlatMappingPage() {
     loadData();
   }, []);
 
-  const handleChange = (id: string, field: "flatCode" | "flatNumber", value: string) => {
+  const handleChange = (
+    id: string,
+    field: "flatCode" | "flatNumber" | "ownerEmail" | "ownerPhone" | "ownerName",
+    value: string
+  ) => {
     setUpdates((prev) => ({
       ...prev,
       [id]: {
@@ -60,12 +93,15 @@ export default function FlatMappingPage() {
         flatId,
         flatCode: val.flatCode,
         flatNumber: val.flatNumber,
+        ownerEmail: val.ownerEmail,
+        ownerPhone: val.ownerPhone,
+        ownerName: val.ownerName,
       }));
       const res = await updateFlatMapping(payload);
       if (res.error) {
         setMessage({ type: "error", text: res.error });
       } else {
-        setMessage({ type: "success", text: res.message || "Flat mapping saved successfully!" });
+        setMessage({ type: "success", text: res.message || "Flat mapping and contact emails saved successfully!" });
         await loadData();
       }
     });
@@ -73,10 +109,14 @@ export default function FlatMappingPage() {
 
   const filteredFlats = flats.filter((f) => {
     const matchesBlock = selectedBlock === "ALL" || f.block?.name === selectedBlock;
+    const term = search.toLowerCase();
+    const current = updates[f.id];
     const matchesSearch =
-      f.flatCode.toLowerCase().includes(search.toLowerCase()) ||
-      String(f.flatNumber).toLowerCase().includes(search.toLowerCase()) ||
-      (f.block?.name || "").toLowerCase().includes(search.toLowerCase());
+      f.flatCode.toLowerCase().includes(term) ||
+      String(f.flatNumber).toLowerCase().includes(term) ||
+      (f.block?.name || "").toLowerCase().includes(term) ||
+      (current?.ownerEmail || f.ownerEmail || "").toLowerCase().includes(term) ||
+      (current?.ownerName || f.ownerName || "").toLowerCase().includes(term);
     return matchesBlock && matchesSearch;
   });
 
@@ -87,10 +127,10 @@ export default function FlatMappingPage() {
         <div>
           <div className="flex items-center gap-2">
             <Building2 className="w-7 h-7 text-primary" />
-            <h1 className="text-2xl font-bold tracking-tight text-foreground">Flat Mapping Administration</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-foreground">Flat Administration &amp; Directory</h1>
           </div>
           <p className="text-sm text-muted-foreground mt-1">
-            Configure official unit codes and flat numbers across all 192 units (Blocks A, B, C, D).
+            Configure unit codes, flat numbers, and resident emails for automated maintenance reminders across all 192 flats.
           </p>
         </div>
 
@@ -147,11 +187,11 @@ export default function FlatMappingPage() {
           ))}
         </div>
 
-        <div className="relative w-full sm:w-72">
+        <div className="relative w-full sm:w-80">
           <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <input
             type="text"
-            placeholder="Search flat code or number..."
+            placeholder="Search flat code, name, email..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full pl-9 pr-4 py-1.5 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition"
@@ -175,19 +215,28 @@ export default function FlatMappingPage() {
             <table className="w-full text-left text-sm">
               <thead className="bg-muted/50 border-b border-border text-xs uppercase font-semibold text-muted-foreground tracking-wider">
                 <tr>
-                  <th className="px-6 py-3.5">Block</th>
-                  <th className="px-6 py-3.5">Floor</th>
-                  <th className="px-6 py-3.5">Database Flat Code</th>
-                  <th className="px-6 py-3.5">Database Flat Number</th>
-                  <th className="px-6 py-3.5">Editable Flat Code</th>
-                  <th className="px-6 py-3.5">Editable Flat Number</th>
+                  <th className="px-4 py-3.5">Block / Floor</th>
+                  <th className="px-4 py-3.5">Flat Code</th>
+                  <th className="px-4 py-3.5">Flat Number</th>
+                  <th className="px-4 py-3.5">Resident / Owner Name</th>
+                  <th className="px-4 py-3.5">Email (For Reminders)</th>
+                  <th className="px-4 py-3.5">Phone / WhatsApp</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {filteredFlats.map((flat) => {
                   const currentCode = updates[flat.id]?.flatCode ?? flat.flatCode;
                   const currentNum = updates[flat.id]?.flatNumber ?? flat.flatNumber;
-                  const isModified = currentCode !== flat.flatCode || currentNum !== flat.flatNumber;
+                  const currentEmail = updates[flat.id]?.ownerEmail ?? (flat.ownerEmail || "");
+                  const currentPhone = updates[flat.id]?.ownerPhone ?? (flat.ownerPhone || "");
+                  const currentName = updates[flat.id]?.ownerName ?? (flat.ownerName || "");
+
+                  const isModified =
+                    currentCode !== flat.flatCode ||
+                    currentNum !== flat.flatNumber ||
+                    currentEmail !== (flat.ownerEmail || "") ||
+                    currentPhone !== (flat.ownerPhone || "") ||
+                    currentName !== (flat.ownerName || "");
 
                   return (
                     <tr
@@ -196,29 +245,62 @@ export default function FlatMappingPage() {
                         isModified ? "bg-amber-500/5 dark:bg-amber-400/5" : ""
                       }`}
                     >
-                      <td className="px-6 py-3 font-semibold text-foreground">
+                      <td className="px-4 py-3 font-semibold text-foreground">
                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-primary/10 text-primary">
                           Block {flat.block?.name || "N/A"}
                         </span>
+                        <span className="block text-[11px] font-normal text-muted-foreground mt-0.5">
+                          Floor {flat.floor}
+                        </span>
                       </td>
-                      <td className="px-6 py-3 text-muted-foreground font-medium">Floor {flat.floor}</td>
-                      <td className="px-6 py-3 font-mono text-muted-foreground">{flat.flatCode}</td>
-                      <td className="px-6 py-3 font-mono text-muted-foreground">{flat.flatNumber}</td>
-                      <td className="px-6 py-3">
+                      <td className="px-4 py-3">
                         <input
                           type="text"
-                          className="w-36 px-2.5 py-1 text-sm font-mono rounded-md border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary"
+                          className="w-24 px-2 py-1 text-xs font-mono rounded-md border border-border bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                           value={currentCode}
                           onChange={(e) => handleChange(flat.id, "flatCode", e.target.value)}
                         />
                       </td>
-                      <td className="px-6 py-3">
+                      <td className="px-4 py-3">
                         <input
                           type="text"
-                          className="w-36 px-2.5 py-1 text-sm font-mono rounded-md border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary"
+                          className="w-20 px-2 py-1 text-xs font-mono rounded-md border border-border bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                           value={currentNum}
                           onChange={(e) => handleChange(flat.id, "flatNumber", e.target.value)}
                         />
+                      </td>
+                      <td className="px-4 py-3">
+                        <input
+                          type="text"
+                          placeholder="Resident Name"
+                          className="w-40 px-2.5 py-1 text-xs rounded-md border border-border bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                          value={currentName}
+                          onChange={(e) => handleChange(flat.id, "ownerName", e.target.value)}
+                        />
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="relative">
+                          <input
+                            type="email"
+                            placeholder="resident@example.com"
+                            className="w-56 pl-7 pr-2.5 py-1 text-xs rounded-md border border-border bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                            value={currentEmail}
+                            onChange={(e) => handleChange(flat.id, "ownerEmail", e.target.value)}
+                          />
+                          <Mail className="w-3.5 h-3.5 text-muted-foreground absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="relative">
+                          <input
+                            type="tel"
+                            placeholder="9876543210"
+                            className="w-36 pl-7 pr-2.5 py-1 text-xs rounded-md border border-border bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                            value={currentPhone}
+                            onChange={(e) => handleChange(flat.id, "ownerPhone", e.target.value)}
+                          />
+                          <Phone className="w-3.5 h-3.5 text-muted-foreground absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        </div>
                       </td>
                     </tr>
                   );

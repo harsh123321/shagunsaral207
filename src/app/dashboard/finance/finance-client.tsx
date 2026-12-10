@@ -979,7 +979,7 @@ export default function FinanceClient({
       {/* MODAL 3: PRINTABLE PAYMENT VOUCHER */}
       {showVoucherModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="card max-w-lg w-full p-8 animate-scaleIn bg-white border-2 border-primary-200">
+          <div className="card max-w-lg w-full p-8 animate-scaleIn bg-white dark:bg-[#1e293b] border-2 border-primary-200 dark:border-primary-900/60">
             <div className="flex justify-between items-start border-b-2 border-surface-900 pb-4">
               <div>
                 <h2 className="text-xl font-bold text-surface-900 uppercase tracking-tight">Shagun Saral 207</h2>

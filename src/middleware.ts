@@ -3,10 +3,22 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 // Protected routes that require authentication
-const protectedPaths = ["/dashboard", "/maintenance", "/finance", "/festivals", "/donations", "/blocks", "/announcements", "/rules", "/documents", "/complaints", "/events", "/profile", "/settings", "/admin"];
-
-// Admin-only paths
-const adminPaths = ["/admin"];
+const protectedPaths = [
+  "/dashboard",
+  "/maintenance",
+  "/finance",
+  "/festivals",
+  "/donations",
+  "/blocks",
+  "/announcements",
+  "/rules",
+  "/documents",
+  "/complaints",
+  "/events",
+  "/profile",
+  "/settings",
+  "/admin",
+];
 
 export default auth((req: NextRequest & { auth: any }) => {
   const { pathname } = req.nextUrl;
@@ -17,22 +29,41 @@ export default auth((req: NextRequest & { auth: any }) => {
     pathname.startsWith(path)
   );
 
+  // Legacy committee URL redirect to admin login
+  if (pathname === "/login/committee") {
+    return NextResponse.redirect(new URL("/login/admin", req.url));
+  }
+
   if (isProtected && !session) {
+    if (pathname.startsWith("/dashboard/admin")) {
+      const loginUrl = new URL("/login/admin", req.url);
+      loginUrl.searchParams.set("callbackUrl", pathname);
+      return NextResponse.redirect(loginUrl);
+    }
     const loginUrl = new URL("/login", req.url);
     loginUrl.searchParams.set("callbackUrl", pathname);
     return NextResponse.redirect(loginUrl);
   }
 
-  // Check admin paths
-  const isAdmin = adminPaths.some((path) => pathname.startsWith(path));
-  if (isAdmin && session?.user?.role !== "SUPER_ADMIN") {
-    return NextResponse.redirect(new URL("/dashboard", req.url));
+  // Strict Admin path protection:
+  // Normal residents MUST NOT access /dashboard/admin/* routes
+  if (pathname.startsWith("/dashboard/admin")) {
+    const isAuthorized =
+      session?.user?.role === "SUPER_ADMIN" ||
+      session?.user?.role === "COMMITTEE_MEMBER";
+
+    if (!isAuthorized) {
+      return NextResponse.redirect(
+        new URL("/dashboard?error=unauthorized_admin_access", req.url)
+      );
+    }
   }
 
-  // Redirect authenticated users away from login page
-  if (pathname === "/login" && session) {
-    return NextResponse.redirect(new URL("/dashboard", req.url));
-  }
+  // Note: We do NOT auto-redirect authenticated users away from /login or /login/admin.
+  // The user explicitly requires the login pages to always prompt for credentials/password
+  // when navigating to Login.
+
+  return NextResponse.next();
 
   return NextResponse.next();
 });

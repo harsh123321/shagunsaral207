@@ -142,7 +142,7 @@ export default function FestivalsClient({
             className={`px-4 py-2 rounded-xl text-sm font-semibold flex items-center gap-2 whitespace-nowrap transition-all ${
               selectedFestivalId === fest.id
                 ? "bg-primary-600 text-white shadow-md shadow-primary-600/20"
-                : "bg-white border border-surface-200 text-surface-700 hover:border-surface-300"
+                : "bg-white dark:bg-[#1e293b] border border-surface-200 dark:border-[#334155] text-surface-700 dark:text-slate-200 hover:border-surface-300 dark:hover:border-slate-500"
             }`}
           >
             <PartyPopper className="w-4 h-4" />

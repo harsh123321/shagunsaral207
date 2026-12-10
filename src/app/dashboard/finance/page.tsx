@@ -2,10 +2,28 @@ import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import prisma from "@/lib/prisma";
 import FinanceClient from "./finance-client";
+import type { ExpenseStatus } from "@prisma/client";
 
 export default async function FinancePage() {
   const session = await auth();
   if (!session) redirect("/login");
+
+  const isResident = session.user.role === "RESIDENT";
+
+  // For transparency, normal members can only see finalized, approved expenses.
+  // Drafts, pending approvals, and voided/reversed internal items are committee-only.
+  const expenseWhere = isResident
+    ? {
+        status: { in: ["APPROVED", "PAID"] as ExpenseStatus[] },
+        isReversed: false,
+      }
+    : {};
+
+  const incomeWhere = isResident
+    ? {
+        isReversed: false,
+      }
+    : {};
 
   const [funds, expenses, incomes, expenseCategories, incomeCategories] = await Promise.all([
     prisma.fund.findMany({
@@ -13,6 +31,7 @@ export default async function FinancePage() {
       orderBy: { name: "asc" },
     }),
     prisma.expense.findMany({
+      where: expenseWhere,
       include: {
         category: true,
         fund: true,
@@ -27,6 +46,7 @@ export default async function FinancePage() {
       take: 100,
     }),
     prisma.incomeTransaction.findMany({
+      where: incomeWhere,
       include: {
         category: true,
         fund: true,

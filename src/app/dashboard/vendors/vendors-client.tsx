@@ -178,7 +178,9 @@ export default function VendorsClient({ initialData }: { initialData: any }) {
                 >
                   <AlertTriangle className="h-3 w-3" />
                   {v.name} ({v.category}) —{" "}
-                  {v.isExpired ? "EXPIRED" : `Renews ${formatDate(v.renewalDate || v.contractEnd)}`}
+                  <span suppressHydrationWarning>
+                    {v.isExpired ? "EXPIRED" : `Renews ${formatDate(v.renewalDate || v.contractEnd)}`}
+                  </span>
                 </span>
               ))}
             </div>
@@ -378,7 +380,9 @@ export default function VendorsClient({ initialData }: { initialData: any }) {
                             <Clock className="h-3.5 w-3.5 text-blue-500" />
                             Renewal Date:
                           </span>
-                          <span className="font-medium">{formatDate(vendor.renewalDate)}</span>
+                          <span suppressHydrationWarning className="font-medium">
+                            {formatDate(vendor.renewalDate)}
+                          </span>
                         </div>
                       )}
 

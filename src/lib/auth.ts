@@ -40,17 +40,19 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       credentials: {
         email: { label: "Email", type: "email" },
         password: { label: "Password", type: "password" },
+        portal: { label: "Portal", type: "text" },
       },
       async authorize(credentials) {
         if (!credentials?.email || !credentials?.password) {
           return null;
         }
 
-        const email = credentials.email as string;
+        const email = (credentials.email as string).trim().toLowerCase();
         const password = credentials.password as string;
+        const portal = credentials.portal as string | undefined;
 
-        const user = await prisma.user.findUnique({
-          where: { email },
+        const user = await prisma.user.findFirst({
+          where: { email: { equals: email, mode: "insensitive" } },
           include: {
             permissions: {
               where: { revokedAt: null },
@@ -66,6 +68,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
         if (!isPasswordValid) {
           return null;
+        }
+
+        // Strict Admin Portal Verification:
+        // A user cannot sign in through admin portal unless they possess SUPER_ADMIN or COMMITTEE_MEMBER role
+        if (portal === "admin" || portal === "committee") {
+          if (user.role !== "SUPER_ADMIN" && user.role !== "COMMITTEE_MEMBER") {
+            throw new Error("ADMIN_ROLE_REQUIRED");
+          }
         }
 
         // Update last login

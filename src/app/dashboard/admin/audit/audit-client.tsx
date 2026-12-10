@@ -148,7 +148,10 @@ export default function AuditClient({ initialData }: { initialData: any }) {
               ) : (
                 logs.map((log: any) => (
                   <tr key={log.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40">
-                    <td className="px-4 py-3 text-xs text-slate-500 font-mono whitespace-nowrap">
+                    <td
+                      suppressHydrationWarning
+                      className="px-4 py-3 text-xs text-slate-500 font-mono whitespace-nowrap"
+                    >
                       {formatDateTime(log.createdAt)}
                     </td>
                     <td className="px-4 py-3 font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
